@@ -1,0 +1,11 @@
+[package]
+name = "cheatbox-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = "0.29.0"
+
+[package.metadata]
+version_display = true

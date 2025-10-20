@@ -1,0 +1,171 @@
+# Cheatbox-Rust Folder Structure Proposal
+
+```
+cheatbox-rust/
+├── Cargo.toml                      # Project dependencies and metadata
+├── Cargo.lock                      # Dependency lock file
+├── README.md                       # Project documentation
+├── LICENSE                         # License file
+├── .gitignore                      # Git ignore patterns
+├── config/
+│   ├── default.toml               # Default configuration
+│   └── keybindings.toml           # Key binding definitions
+├── data/
+│   ├── commands.json              # Sample command data
+│   └── schema.json                # Data schema definition
+├── src/
+│   ├── main.rs                    # Application entry point
+│   ├── lib.rs                     # Library root (if needed)
+│   ├── app/
+│   │   ├── mod.rs                 # App module declaration
+│   │   ├── state.rs               # Application state management
+│   │   ├── config.rs              # Configuration handling
+│   │   └── events.rs              # Event handling system
+│   ├── ui/
+│   │   ├── mod.rs                 # UI module declaration
+│   │   ├── app.rs                 # Main application UI
+│   │   ├── components/
+│   │   │   ├── mod.rs
+│   │   │   ├── command_list.rs    # Command list component
+│   │   │   ├── command_form.rs    # Create/edit form component
+│   │   │   ├── filter_bar.rs      # Search and filter component
+│   │   │   ├── shortcut_editor.rs # Keyboard shortcut capture editor
+│   │   │   ├── shortcut_display.rs# Keyboard shortcut visualization
+│   │   │   ├── environment_tabs.rs# Environment filter tabs
+│   │   │   ├── modal.rs           # Modal dialog component
+│   │   │   └── status_bar.rs      # Status/help bar component
+│   │   ├── widgets/
+│   │   │   ├── mod.rs
+│   │   │   ├── key_visual.rs      # Individual key visualization widget
+│   │   │   ├── tree_view.rs       # Hierarchical tree widget
+│   │   │   ├── input_field.rs     # Enhanced input field widget
+│   │   │   └── button.rs          # Button widget
+│   │   └── theme/
+│   │       ├── mod.rs
+│   │       ├── colors.rs          # Color definitions
+│   │       ├── styles.rs          # Style definitions
+│   │       └── icons.rs           # Unicode icons and symbols
+│   ├── models/
+│   │   ├── mod.rs                 # Models module declaration
+│   │   ├── command.rs             # Command data structure
+│   │   ├── shortcut.rs            # Shortcut data structure
+│   │   ├── environment.rs         # Environment data structure
+│   │   └── filter.rs              # Filter criteria structure
+│   ├── services/
+│   │   ├── mod.rs                 # Services module declaration
+│   │   ├── storage.rs             # Data persistence service
+│   │   ├── import_export.rs       # Import/export functionality
+│   │   ├── clipboard.rs           # Clipboard operations
+│   │   └── search.rs              # Search and filtering logic
+│   ├── input/
+│   │   ├── mod.rs                 # Input module declaration
+│   │   ├── key_capture.rs         # Raw key capture for shortcuts
+│   │   ├── key_parser.rs          # Key combination parsing
+│   │   ├── key_formatter.rs       # Key combination formatting
+│   │   └── validation.rs          # Input validation
+│   ├── utils/
+│   │   ├── mod.rs                 # Utils module declaration
+│   │   ├── slugify.rs             # String slugification (from Go version)
+│   │   ├── file_utils.rs          # File operations
+│   │   └── platform.rs            # Platform-specific utilities
+│   └── error/
+│       ├── mod.rs                 # Error module declaration
+│       └── types.rs               # Custom error types
+├── tests/
+│   ├── integration/
+│   │   ├── mod.rs
+│   │   ├── command_crud.rs        # Command CRUD tests
+│   │   ├── filtering.rs           # Filter functionality tests
+│   │   └── key_capture.rs         # Key capture tests
+│   └── fixtures/
+│       ├── sample_commands.json   # Test data
+│       └── test_config.toml       # Test configuration
+├── examples/
+│   ├── basic_usage.rs             # Basic usage example
+│   ├── custom_theme.rs            # Custom theming example
+│   └── key_capture_demo.rs        # Key capture demonstration
+├── docs/
+│   ├── API.md                     # API documentation
+│   ├── ARCHITECTURE.md            # Architecture overview
+│   ├── KEY_BINDINGS.md           # Default key bindings
+│   └── THEMING.md                # Theming guide
+├── scripts/
+│   ├── build.sh                   # Build script
+│   ├── test.sh                    # Test script
+│   └── install.sh                 # Installation script
+└── assets/
+    ├── demo.gif                   # Demo animation
+    └── screenshots/               # Application screenshots
+        ├── main_view.png
+        ├── edit_form.png
+        └── shortcut_editor.png
+```
+
+## Key Design Decisions
+
+### **Modular UI Architecture**
+- **`ui/components/`**: Reusable UI components that map to Cheatbox features
+- **`ui/widgets/`**: Low-level, reusable TUI widgets
+- **`ui/theme/`**: Centralized styling and theming
+
+### **Domain-Driven Models**
+- **`models/`**: Core data structures matching the original Go models
+- **`services/`**: Business logic separated from UI concerns
+- **`input/`**: Specialized handling for complex keyboard input
+
+### **Platform Considerations**
+- **`utils/platform.rs`**: Handle Windows/Linux/macOS differences
+- **`services/clipboard.rs`**: Cross-platform clipboard integration
+- **`config/`**: External configuration files for customization
+
+### **Testability**
+- **`tests/integration/`**: End-to-end functionality tests
+- **`tests/fixtures/`**: Test data and configurations
+- **`examples/`**: Runnable examples for key features
+
+### **Developer Experience**
+- **`docs/`**: Comprehensive documentation
+- **`scripts/`**: Build and deployment automation
+- **`assets/`**: Visual documentation and demos
+
+## Core Dependencies (Cargo.toml)
+
+```toml
+[dependencies]
+# TUI Framework
+ratatui = "0.24"
+crossterm = "0.27"
+
+# Async Runtime
+tokio = { version = "1.0", features = ["full"] }
+
+# Data Handling
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+
+# Utilities
+clap = { version = "4.0", features = ["derive"] }
+anyhow = "1.0"
+thiserror = "1.0"
+fuzzy-matcher = "0.3"
+
+# Clipboard
+arboard = "3.2"
+
+# Configuration
+config = "0.13"
+directories = "5.0"
+
+[dev-dependencies]
+tempfile = "3.8"
+assert_cmd = "2.0"
+predicates = "3.0"
+```
+
+This structure provides:
+- **Clear separation of concerns**
+- **Easy testing and maintenance**
+- **Platform compatibility**
+- **Extensibility for future features**
+- **Professional Rust project organization**
