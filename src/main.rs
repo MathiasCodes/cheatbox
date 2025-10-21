@@ -12,7 +12,7 @@ use ratatui::{
     Frame, Terminal,
 };
 use crossterm::{
-    event::{self, Event},
+    event::{self, Event, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -78,12 +78,17 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App, rx:
             draw_ui(frame, app);
         })?;
 
-        if event::poll(std::time::Duration::from_millis(100))? {
+        // Use longer timeout for better CPU efficiency
+        // Block until event or 250ms timeout (reduces CPU usage significantly)
+        if event::poll(std::time::Duration::from_millis(250))? {
             if let Event::Key(key) = event::read()? {
-                app::events::handle_key_event(app, key.code);
-                
-                if app.should_exit {
-                    break;
+                // Only handle key press events, ignore key release
+                if key.kind == KeyEventKind::Press {
+                    app::events::handle_key_event(app, key.code);
+                    
+                    if app.should_exit {
+                        break;
+                    }
                 }
             }
         }
@@ -118,9 +123,9 @@ fn draw_ui(frame: &mut Frame, app: &mut App) {
     // Main content area - render based on current state
     match &app.state {
         AppState::MainView { filter_query, .. } => {
-            // Render the grouped command list
+            // Render the grouped command list (passing by reference, no clone needed)
             let command_list = CommandList::new(&app.commands)
-                .filter_query(filter_query)
+                .filter_query(filter_query.as_str())
                 .block(Block::default()
                     .borders(Borders::ALL)
                     .border_set(border::ROUNDED)
