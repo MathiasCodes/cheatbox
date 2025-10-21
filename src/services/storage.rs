@@ -99,7 +99,7 @@ impl StorageService {
         let contents = fs::read_to_string(path)
             .context(format!("Failed to read file: {}", path.display()))?;
         
-        let command: Command = serde_yaml::from_str(&contents)
+        let command: Command = serde_saphyr::from_str(&contents)
             .context(format!("Failed to parse YAML file: {}", path.display()))?;
         
         Ok(command)
@@ -163,7 +163,7 @@ impl StorageService {
         let file_path = dir.join(filename);
 
         // Serialize to YAML
-        let yaml = serde_yaml::to_string(command)
+        let yaml = serde_saphyr::to_string(command)
             .context("Failed to serialize command to YAML")?;
 
         // Write to file
