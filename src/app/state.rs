@@ -1,73 +1,143 @@
-use crate::models::Command;
+use crate::models::{Command, CommandType};
+use chrono::Utc;
 
-/// Represents the different screens/states of the application
+/// Actions that can be confirmed
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConfirmAction {
+    /// Delete a command by its ID
+    DeleteCommand(String),
+}
+
+/// Application states
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppState {
-    /// Main menu / landing screen
-    MainMenu,
-    /// List of all commands with filtering options
-    CommandList {
+    /// Main view showing command list
+    MainView {
         selected_index: usize,
         filter_query: String,
     },
-    /// Viewing a specific command in detail
-    CommandView {
-        command_id: usize,
-    },
-    /// Creating or editing a command
-    CommandEdit {
-        command_id: Option<usize>, // None for new command
+    /// Create new command form
+    CreateCommand {
         form_state: CommandFormState,
     },
-    /// Search mode with live filtering
-    Search {
-        query: String,
-        results: Vec<usize>, // Command IDs matching the search
+    /// Edit existing command form
+    EditCommand {
+        command_id: String,
+        form_state: CommandFormState,
     },
-    /// Environment filter tabs
-    EnvironmentFilter {
-        selected_environment: Option<String>,
-    },
-    /// Confirmation dialog for destructive actions
+    /// Confirmation dialog
     Confirm {
         message: String,
         action: ConfirmAction,
     },
-    /// Help screen showing keybindings
-    Help,
+}
+
+/// Possible form fields for command creation/editing
+#[derive(Debug, Clone, PartialEq)]
+pub enum FormField {
+    CommandType,
+    Name,        // Changed from Title to Name to match Go model
+    Description,
+    Command,
+    Environment,
+    Category,    // Added to match Go model
+    Tags,
 }
 
 /// Form state for creating/editing commands
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandFormState {
-    pub title: String,
+    /// Type of command being created/edited
+    pub command_type: CommandType,
+    /// Current focus field
+    pub focused_field: FormField,
+    /// Form fields
+    pub name: String,          // Changed from title to name to match Go model
     pub description: String,
     pub command: String,
-    pub shortcuts: Vec<String>,
     pub environment: String,
-    pub tags: Vec<String>,
-    pub focused_field: FormField,
+    pub category: String,      // Added to match Go model
+    pub tags: String,          // Comma-separated tags as string for easier editing
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum FormField {
-    Title,
-    Description,
-    Command,
-    Shortcuts,
-    Environment,
-    Tags,
+impl CommandFormState {
+    /// Create a new empty form state
+    pub fn new() -> Self {
+        Self {
+            command_type: CommandType::ShellCommand,
+            focused_field: FormField::CommandType,
+            name: String::new(),
+            description: String::new(),
+            command: String::new(),
+            environment: String::new(),
+            category: String::new(),
+            tags: String::new(),
+        }
+    }
+
+    /// Create form state from an existing command
+    pub fn from_command(command: &Command) -> Self {
+        Self {
+            command_type: command.command_type.clone(),
+            focused_field: FormField::CommandType,
+            name: command.name.clone(),
+            description: command.description.clone(),
+            command: command.command.clone(),
+            environment: command.environment.clone(),
+            category: command.category.clone(),
+            tags: command.tags.join(", "),
+        }
+    }
+
+    /// Move focus to the next field
+    pub fn focus_next(&mut self) {
+        self.focused_field = match (&self.focused_field, &self.command_type) {
+            (FormField::CommandType, _) => FormField::Name,
+            (FormField::Name, _) => FormField::Description,
+            (FormField::Description, _) => FormField::Command,
+            (FormField::Command, _) => FormField::Environment,
+            (FormField::Environment, _) => FormField::Category,
+            (FormField::Category, _) => FormField::Tags,
+            (FormField::Tags, _) => FormField::CommandType,
+        };
+    }
+
+    /// Move focus to the previous field
+    pub fn focus_previous(&mut self) {
+        self.focused_field = match (&self.focused_field, &self.command_type) {
+            (FormField::CommandType, _) => FormField::Tags,
+            (FormField::Name, _) => FormField::CommandType,
+            (FormField::Description, _) => FormField::Name,
+            (FormField::Command, _) => FormField::Description,
+            (FormField::Environment, _) => FormField::Command,
+            (FormField::Category, _) => FormField::Environment,
+            (FormField::Tags, _) => FormField::Category,
+        };
+    }
+
+    /// Convert form state to command
+    pub fn to_command(&self, id: String) -> Command {
+        let tags: Vec<String> = if self.tags.is_empty() {
+            Vec::new()
+        } else {
+            self.tags.split(',').map(|s| s.trim().to_string()).collect()
+        };
+
+        Command {
+            category: self.category.clone(),
+            command: self.command.clone(),
+            description: self.description.clone(),
+            environment: self.environment.clone(),
+            id,
+            modified: Some(Utc::now()),
+            name: self.name.clone(),
+            tags,
+            command_type: self.command_type.clone(),
+        }
+    }
 }
 
-/// Actions that require user confirmation
-#[derive(Debug, Clone, PartialEq)]
-pub enum ConfirmAction {
-    DeleteCommand(usize),
-    Exit,
-    ClearAllData,
-}
-
-/// Main application struct managing state and data
+/// Main application state
 pub struct App {
     /// Current application state
     pub state: AppState,
@@ -75,134 +145,56 @@ pub struct App {
     pub should_exit: bool,
     /// All commands in the application
     pub commands: Vec<Command>,
-    /// Available environments (e.g., "bash", "powershell", "git")
-    pub environments: Vec<String>,
 }
 
 impl App {
     /// Create a new application instance
     pub fn new() -> Self {
         Self {
-            state: AppState::MainMenu,
+            state: AppState::MainView {
+                selected_index: 0,
+                filter_query: String::new(),
+            },
             should_exit: false,
             commands: Vec::new(),
-            environments: vec![
-                "bash".to_string(),
-                "powershell".to_string(),
-                "git".to_string(),
-                "docker".to_string(),
-                "kubernetes".to_string(),
-                "general".to_string(),
-            ],
         }
     }
 
-    /// Transition to a new state
-    pub fn transition_to(&mut self, new_state: AppState) {
-        self.state = new_state;
-    }
-
-    /// Go back to the previous logical state
-    pub fn go_back(&mut self) {
-        self.state = match &self.state {
-            AppState::CommandList { .. } => AppState::MainMenu,
-            AppState::CommandView { .. } => AppState::CommandList {
-                selected_index: 0,
-                filter_query: String::new(),
-            },
-            AppState::CommandEdit { .. } => AppState::CommandList {
-                selected_index: 0,
-                filter_query: String::new(),
-            },
-            AppState::Search { .. } => AppState::MainMenu,
-            AppState::EnvironmentFilter { .. } => AppState::CommandList {
-                selected_index: 0,
-                filter_query: String::new(),
-            },
-            AppState::Help => AppState::MainMenu,
-            _ => AppState::MainMenu,
-        };
-    }
-
-    /// Request application exit
-    pub fn request_exit(&mut self) {
-        self.should_exit = true;
-    }
-
-    /// Check if we're in a state where we can exit directly
-    pub fn can_exit_directly(&self) -> bool {
-        matches!(self.state, AppState::MainMenu)
-    }
-
-    /// Get the title for the current state
-    pub fn current_state_title(&self) -> String {
+    /// Returns the title for the current state
+    pub fn current_state_title(&self) -> &'static str {
         match &self.state {
-            AppState::MainMenu => "Cheatbox-Rust".to_string(),
-            AppState::CommandList { .. } => "Command List".to_string(),
-            AppState::CommandView { .. } => "Command Details".to_string(),
-            AppState::CommandEdit { command_id, .. } => {
-                if command_id.is_some() {
-                    "Edit Command".to_string()
-                } else {
-                    "New Command".to_string()
-                }
-            }
-            AppState::Search { .. } => "Search Commands".to_string(),
-            AppState::EnvironmentFilter { .. } => "Filter by Environment".to_string(),
-            AppState::Confirm { .. } => "Confirm Action".to_string(),
-            AppState::Help => "Help".to_string(),
+            AppState::MainView { .. } => "Cheatbox-Rust",
+            AppState::CreateCommand { .. } => "Create Command",
+            AppState::EditCommand { .. } => "Edit Command", 
+            AppState::Confirm { .. } => "Confirm",
         }
     }
 
-    /// Get available keybindings for the current state
-    pub fn current_keybindings(&self) -> Vec<(&str, &str)> {
+    /// Returns keybindings available in the current state
+    pub fn current_keybindings(&self) -> Vec<(&'static str, &'static str)> {
         match &self.state {
-            AppState::MainMenu => vec![
-                ("l", "List Commands"),
-                ("n", "New Command"),
-                ("/", "Search"),
-                ("h", "Help"),
+            AppState::MainView { .. } => vec![
+                ("↑↓", "Navigate"),
+                ("n", "New"),
+                ("e", "Edit"),
+                ("d", "Delete"),
                 ("q", "Quit"),
             ],
-            AppState::CommandList { .. } => vec![
-                ("↑↓", "Navigate"),
-                ("Enter", "View"),
-                ("e", "Edit"),
-                ("d", "Delete"),
-                ("n", "New"),
-                ("f", "Filter"),
-                ("/", "Search"),
-                ("Esc", "Back"),
-            ],
-            AppState::CommandView { .. } => vec![
-                ("e", "Edit"),
-                ("d", "Delete"),
-                ("c", "Copy"),
-                ("Esc", "Back"),
-            ],
-            AppState::CommandEdit { .. } => vec![
-                ("Tab", "Next Field"),
-                ("Shift+Tab", "Prev Field"),
-                ("F10", "Save"),
-                ("Esc", "Cancel"),
-            ],
-            AppState::Search { .. } => vec![
-                ("Type", "Search"),
-                ("Enter", "Go to Results"),
-                ("Esc", "Cancel"),
-            ],
-            AppState::EnvironmentFilter { .. } => vec![
-                ("↑↓", "Navigate"),
-                ("Enter", "Select"),
-                ("Esc", "Back"),
-            ],
+            AppState::CreateCommand { form_state } | AppState::EditCommand { form_state, .. } => {
+                let mut bindings = vec![
+                    ("Tab", "Next Field"),
+                    ("F10", "Save"),
+                    ("Esc", "Cancel"),
+                ];
+                if form_state.command_type == CommandType::KeyboardShortcut {
+                    bindings.push(("F2", "Capture Shortcut"));
+                }
+                bindings
+            }
             AppState::Confirm { .. } => vec![
                 ("y", "Yes"),
                 ("n", "No"),
                 ("Esc", "Cancel"),
-            ],
-            AppState::Help => vec![
-                ("Esc", "Back"),
             ],
         }
     }
@@ -211,63 +203,6 @@ impl App {
 impl Default for App {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl CommandFormState {
-    /// Create a new empty form state
-    pub fn new() -> Self {
-        Self {
-            title: String::new(),
-            description: String::new(),
-            command: String::new(),
-            shortcuts: Vec::new(),
-            environment: String::new(),
-            tags: Vec::new(),
-            focused_field: FormField::Title,
-        }
-    }
-
-    /// Create form state from an existing command
-    pub fn from_command(command: &Command) -> Self {
-        Self {
-            title: command.title.clone(),
-            description: command.description.clone(),
-            command: command.command.clone(),
-            shortcuts: command.shortcuts.clone(),
-            environment: command.environment.clone(),
-            tags: command.tags.clone(),
-            focused_field: FormField::Title,
-        }
-    }
-
-    /// Move focus to the next field
-    pub fn focus_next(&mut self) {
-        self.focused_field = match self.focused_field {
-            FormField::Title => FormField::Description,
-            FormField::Description => FormField::Command,
-            FormField::Command => FormField::Shortcuts,
-            FormField::Shortcuts => FormField::Environment,
-            FormField::Environment => FormField::Tags,
-            FormField::Tags => FormField::Title,
-        };
-    }
-
-    /// Move focus to the previous field
-    pub fn focus_previous(&mut self) {
-        self.focused_field = match self.focused_field {
-            FormField::Title => FormField::Tags,
-            FormField::Description => FormField::Title,
-            FormField::Command => FormField::Description,
-            FormField::Shortcuts => FormField::Command,
-            FormField::Environment => FormField::Shortcuts,
-            FormField::Tags => FormField::Environment,
-        };
-    }
-
-    /// Check if the form is valid and can be saved
-    pub fn is_valid(&self) -> bool {
-        !self.title.trim().is_empty() && !self.command.trim().is_empty()
     }
 }
 

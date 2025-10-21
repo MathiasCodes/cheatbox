@@ -1,4 +1,80 @@
-# Cheatbox-Rust Folder Structure Proposal
+# Cheatbox-Rust Technical Specification
+This document outlines the proposed technical specification for implementing Cheatbox in Rust, focusing on folder structure, core modules, and key design decisions to ensure maintainability, testability, and performance.
+
+## Overview
+Cheatbox is a terminal-based application for managing and quickly accessing command-line snippets with associated keyboard shortcuts. The Rust implementation aims to replicate and enhance the functionality of the original Go version while adhering to Rust's best practices.
+
+## UI Flow
+
+The UI will be built using a terminal UI (TUI) framework such as `ratatui` and `crossterm`. The main screens and states are:
+
+- **Main View**: Displays the list of commands, command detail bar, filter bar, environment tabs, and status/help bar.
+- **Create Command**: A modal form for adding commands with fields for command text, description, environment, and keyboard shortcut.
+- **Edit Command**: A modal form for adding or editing commands with fields for command text, description, environment, and keyboard shortcut.
+
+The following diagram illustrates the UI state flow:
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                          Main View                              │
+│  ┌───────────────────────────────────────────────────────────┐  │
+│  │  Filter Bar: [/]                                          │  │
+│  ├───────────────────────────────────────────────────────────┤  │
+│  │  Command List:                                            │  │
+│  │    • Shell Command 1                                      │  │
+│  │    • Keyboard Shortcut 1                                  │  │
+│  │    • Shell Command 2                                      │  │
+│  ├───────────────────────────────────────────────────────────┤  │
+│  │  Details: [selected command details]                      │  │
+│  ├───────────────────────────────────────────────────────────┤  │
+│  │  Status Bar: [n] New | [e] Edit | [d] Delete | [q] Quit   │  │
+│  └───────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────┘
+                     │             │             │
+                     │             │             │
+      [n] New        │             │ [e] Edit    │ [d] Delete
+                     │             │             │
+                     ▼             ▼             ▼
+           ┌─────────────┐  ┌─────────────┐  ┌─────────────┐
+           │   Create    │  │    Edit     │  │   Confirm   │
+           │   Command   │  │   Command   │  │   Delete    │
+           │   Modal     │  │   Modal     │  │   Dialog    │
+           └─────────────┘  └─────────────┘  └─────────────┘
+                     │             │             │
+                     │             │             │
+      [F10] Save or  │             │ [F10] Save  │ [y] Yes
+      [Esc] Cancel   │             │ or Cancel   │ [n] No
+                     │             │             │
+                     ▼             ▼             ▼
+           ┌─────────────────────────────────────────────┐
+           │          Return to Main View                │
+           └─────────────────────────────────────────────┘
+
+State Transitions:
+─────────────────
+• Main View [n] → Create Command → [F10/Esc] → Main View
+• Main View [e] → Edit Command → [F10/Esc] → Main View
+• Main View [d] → Confirm Dialog → [y/n] → Main View
+• Main View [q] → Exit Application
+
+Form States:
+────────────
+• Create Command Form:
+  - Command Type: [Shell Command | Keyboard Shortcut]
+  - Title: [text input]
+  - Description: [text input]
+  - Command/Shortcut: [text input | F2 to capture]
+  - Shortcuts (Shell Commands only): [text input]
+  - Environment: [text input]
+  - Tags: [comma-separated]
+  
+• Edit Command Form:
+  - Same fields as Create Command
+  - Pre-populated with existing command data
+```
+
+
+## Folder Structure Proposal
 
 ```
 cheatbox-rust/

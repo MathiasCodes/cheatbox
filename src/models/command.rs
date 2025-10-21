@@ -1,77 +1,122 @@
 use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
 
-/// Represents a single command/cheat sheet entry
+/// Type of command entry - matches Go model where Type field is "Command" or "Shortcut"
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommandType {
+    #[serde(rename = "Command")]
+    ShellCommand,
+    #[serde(rename = "Shortcut")]
+    KeyboardShortcut,
+}
+
+/// Represents a single command/cheat sheet entry - compatible with Go YAML structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Command {
-    /// Unique identifier
-    pub id: usize,
-    /// Display title of the command
-    pub title: String,
-    /// Detailed description
-    pub description: String,
-    /// The actual command to execute
+    /// The category of the command (matches Go field)
+    #[serde(default)]
+    pub category: String,
+    
+    /// The actual command string (matches Go field)
     pub command: String,
-    /// Keyboard shortcuts associated with this command
-    pub shortcuts: Vec<String>,
-    /// Environment/context (e.g., "bash", "git", "docker")
+    
+    /// Description of the command (matches Go field)
+    pub description: String,
+    
+    /// The environment/context for the command (matches Go field, optional)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
-    /// Tags for categorization
+    
+    /// Unique identifier for the command (matches Go field)
+    pub id: String,
+    
+    /// Last modification time (matches Go field, optional, ISO8601)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<DateTime<Utc>>,
+    
+    /// Name of the command (matches Go field - this is the title/display name)
+    pub name: String,
+    
+    /// Tags associated with the command (matches Go field, optional)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    /// Creation timestamp
-    pub created_at: Option<String>,
-    /// Last modified timestamp
-    pub updated_at: Option<String>,
+    
+    /// Type of the entry (matches Go field - "Command" or "Shortcut")
+    #[serde(rename = "type")]
+    pub command_type: CommandType,
 }
 
 impl Command {
-    /// Create a new command
+    /// Create a new command - compatible with Go model structure
     pub fn new(
-        id: usize,
-        title: String,
+        id: String,
+        command_type: CommandType,
+        name: String,
         description: String,
         command: String,
         environment: String,
     ) -> Self {
         Self {
-            id,
-            title,
-            description,
+            category: String::new(),
             command,
-            shortcuts: Vec::new(),
+            description,
             environment,
+            id,
+            modified: None,
+            name,
             tags: Vec::new(),
-            created_at: None,
-            updated_at: None,
+            command_type,
         }
+    }
+    
+    /// Check if this is a shell command
+    pub fn is_shell_command(&self) -> bool {
+        matches!(self.command_type, CommandType::ShellCommand)
+    }
+    
+    /// Check if this is a keyboard shortcut
+    pub fn is_keyboard_shortcut(&self) -> bool {
+        matches!(self.command_type, CommandType::KeyboardShortcut)
     }
 
     /// Check if the command matches a search query
     pub fn matches_search(&self, query: &str) -> bool {
         let query_lower = query.to_lowercase();
-        self.title.to_lowercase().contains(&query_lower)
+        self.name.to_lowercase().contains(&query_lower)
             || self.description.to_lowercase().contains(&query_lower)
             || self.command.to_lowercase().contains(&query_lower)
             || self.tags.iter().any(|tag| tag.to_lowercase().contains(&query_lower))
+            || self.category.to_lowercase().contains(&query_lower)
     }
 
     /// Check if the command belongs to a specific environment
     pub fn matches_environment(&self, environment: &str) -> bool {
         self.environment.eq_ignore_ascii_case(environment)
     }
+
+    /// Get the display title (alias for name field to match Go model)
+    pub fn title(&self) -> &str {
+        &self.name
+    }
+
+    /// Set the display title (alias for name field to match Go model)
+    pub fn set_title(&mut self, title: String) {
+        self.name = title;
+    }
 }
 
 impl Default for Command {
     fn default() -> Self {
         Self {
-            id: 0,
-            title: String::new(),
-            description: String::new(),
+            category: String::new(),
             command: String::new(),
-            shortcuts: Vec::new(),
-            environment: "general".to_string(),
+            description: String::new(),
+            environment: String::new(),
+            id: String::new(),
+            modified: None,
+            name: String::new(),
             tags: Vec::new(),
-            created_at: None,
-            updated_at: None,
+            command_type: CommandType::ShellCommand,
         }
     }
 }

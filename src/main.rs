@@ -69,7 +69,7 @@ fn draw_ui(frame: &mut Frame, app: &App) {
             Constraint::Min(1),
             Constraint::Length(3),
         ])
-        .split(frame.area());
+        .split(frame.size());
 
     // Header with application name and version
     let title = format!("{} v{}", app.current_state_title(), VERSION);
@@ -87,11 +87,7 @@ fn draw_ui(frame: &mut Frame, app: &App) {
 
     // Main content area - render based on current state
     let content = match &app.state {
-        AppState::MainMenu => {
-            Paragraph::new("Welcome to Cheatbox-Rust!\n\nYour terminal cheat sheet manager.\n\n[l] List Commands\n[n] New Command\n[/] Search\n[h] Help\n[q] Quit")
-                .alignment(Alignment::Center)
-        }
-        AppState::CommandList { selected_index, filter_query } => {
+        AppState::MainView { selected_index, filter_query } => {
             let text = if app.commands.is_empty() {
                 "No commands yet.\n\nPress [n] to create your first command!".to_string()
             } else {
@@ -102,23 +98,34 @@ fn draw_ui(frame: &mut Frame, app: &App) {
             };
             Paragraph::new(text).alignment(Alignment::Center)
         }
-        AppState::CommandView { command_id } => {
-            Paragraph::new(format!("Viewing command #{}", command_id))
+        AppState::CreateCommand { form_state } => {
+            let type_str = match form_state.command_type {
+                models::CommandType::ShellCommand => "Shell Command",
+                models::CommandType::KeyboardShortcut => "Keyboard Shortcut",
+            };
+            let shortcut_info = if form_state.command_type == models::CommandType::KeyboardShortcut {
+                "\n\n[F2] Capture keyboard shortcut"
+            } else {
+                ""
+            };
+            Paragraph::new(format!("Creating new {}\n\nType: {}\nName: {}\nDescription: {}\nCommand: {}\nEnvironment: {}\nCategory: {}\nTags: {}{}\n\n[Tab] to navigate fields\n[F10] to save",
+                type_str, type_str, form_state.name, form_state.description, form_state.command, 
+                form_state.environment, form_state.category, form_state.tags, shortcut_info))
                 .alignment(Alignment::Center)
         }
-        AppState::CommandEdit { command_id, form_state } => {
-            let mode = if command_id.is_some() { "Editing" } else { "Creating new" };
-            Paragraph::new(format!("{} command\n\nTitle: {}\nCommand: {}\n\n[Tab] to navigate fields\n[F10] to save",
-                mode, form_state.title, form_state.command))
-                .alignment(Alignment::Center)
-        }
-        AppState::Search { query, results } => {
-            Paragraph::new(format!("Search: {}\n\nResults: {}", query, results.len()))
-                .alignment(Alignment::Center)
-        }
-        AppState::EnvironmentFilter { selected_environment } => {
-            let env = selected_environment.as_deref().unwrap_or("All");
-            Paragraph::new(format!("Filter by Environment\n\nSelected: {}", env))
+        AppState::EditCommand { form_state, .. } => {
+            let type_str = match form_state.command_type {
+                models::CommandType::ShellCommand => "Shell Command",
+                models::CommandType::KeyboardShortcut => "Keyboard Shortcut",
+            };
+            let shortcut_info = if form_state.command_type == models::CommandType::KeyboardShortcut {
+                "\n\n[F2] Capture keyboard shortcut"
+            } else {
+                ""
+            };
+            Paragraph::new(format!("Editing {}\n\nType: {}\nName: {}\nDescription: {}\nCommand: {}\nEnvironment: {}\nCategory: {}\nTags: {}{}\n\n[Tab] to navigate fields\n[F10] to save",
+                type_str, type_str, form_state.name, form_state.description, form_state.command, 
+                form_state.environment, form_state.category, form_state.tags, shortcut_info))
                 .alignment(Alignment::Center)
         }
         AppState::Confirm { message, .. } => {
@@ -128,10 +135,6 @@ fn draw_ui(frame: &mut Frame, app: &App) {
                     .borders(Borders::ALL)
                     .border_set(border::ROUNDED)
                     .border_style(Style::default().fg(Color::Yellow)))
-        }
-        AppState::Help => {
-            Paragraph::new("Help\n\nNavigation keybindings:\n- Arrow keys to navigate\n- Enter to select\n- Esc to go back\n- q to quit")
-                .alignment(Alignment::Center)
         }
     };
     
