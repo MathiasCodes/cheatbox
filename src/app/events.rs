@@ -2,6 +2,21 @@ use crossterm::event::KeyCode;
 use crate::app::state::{App, AppState, CommandFormState, ConfirmAction};
 use chrono::Utc;
 
+/// Helper function to return to main view with current filter
+fn return_to_main_view(app: &mut App) {
+    let filter_query = match &app.state {
+        AppState::MainView { filter_query } => filter_query.clone(),
+        _ => String::new(),
+    };
+    app.state = AppState::MainView { filter_query };
+}
+
+/// Helper function to handle navigation in the command list
+fn navigate_list(app: &mut App, nav_fn: impl FnOnce(&mut crate::ui::components::CommandListState)) {
+    nav_fn(&mut app.command_list_state);
+    // No need to update AppState - widget state is the single source of truth
+}
+
 pub fn handle_key_event(app: &mut App, key: KeyCode) {
     match (&app.state, key) {
         // Main View state
@@ -13,35 +28,33 @@ pub fn handle_key_event(app: &mut App, key: KeyCode) {
                 form_state: CommandFormState::new(),
             };
         }
-        (AppState::MainView { selected_index, .. }, KeyCode::Char('e')) => {
-            if let Some(command) = app.commands.get(*selected_index) {
+        (AppState::MainView { .. }, KeyCode::Char('e')) => {
+            // Use the new helper method to get selected command
+            if let Some(command) = app.selected_command() {
+                let command_id = command.id.clone();
+                let form_state = CommandFormState::from_command(command);
                 app.state = AppState::EditCommand {
-                    command_id: command.id.clone(),
-                    form_state: CommandFormState::from_command(command),
+                    command_id,
+                    form_state,
                 };
             }
         }
-        (AppState::MainView { selected_index, .. }, KeyCode::Char('d')) => {
-            if let Some(command) = app.commands.get(*selected_index) {
+        (AppState::MainView { .. }, KeyCode::Char('d')) => {
+            // Use the new helper method to get selected command
+            if let Some(command) = app.selected_command() {
+                let command_id = command.id.clone();
+                let command_name = command.name.clone();
                 app.state = AppState::Confirm {
-                    message: format!("Delete command '{}'?", command.name),
-                    action: ConfirmAction::DeleteCommand(command.id.clone()),
+                    message: format!("Delete command '{}'?", command_name),
+                    action: ConfirmAction::DeleteCommand(command_id),
                 };
             }
         }
-        (AppState::MainView { filter_query, .. }, KeyCode::Up) => {
-            app.command_list_state.previous();
-            app.state = AppState::MainView {
-                selected_index: app.command_list_state.selected,
-                filter_query: filter_query.clone(),
-            };
+        (AppState::MainView { .. }, KeyCode::Up) => {
+            navigate_list(app, |state| state.previous());
         }
-        (AppState::MainView { filter_query, .. }, KeyCode::Down) => {
-            app.command_list_state.next();
-            app.state = AppState::MainView {
-                selected_index: app.command_list_state.selected,
-                filter_query: filter_query.clone(),
-            };
+        (AppState::MainView { .. }, KeyCode::Down) => {
+            navigate_list(app, |state| state.next());
         }
 
         // Create Command state
@@ -49,23 +62,20 @@ pub fn handle_key_event(app: &mut App, key: KeyCode) {
             let id = format!("cmd_{}", Utc::now().timestamp_nanos_opt().unwrap_or_default());
             let command = form_state.to_command(id);
             app.commands.push(command);
-            app.state = AppState::MainView {
-                selected_index: 0,
-                filter_query: String::new(),
-            };
+            return_to_main_view(app);
         }
         (AppState::CreateCommand { .. }, KeyCode::Esc) => {
-            app.state = AppState::MainView {
-                selected_index: 0,
-                filter_query: String::new(),
-            };
+            return_to_main_view(app);
         }
-        (AppState::CreateCommand { form_state }, KeyCode::Tab) => {
-            let mut new_form_state = form_state.clone();
-            new_form_state.focus_next();
-            app.state = AppState::CreateCommand {
-                form_state: new_form_state,
-            };
+        (AppState::CreateCommand { .. }, KeyCode::Tab) => {
+            // Move out of state, modify, move back to avoid unnecessary clone
+            if let AppState::CreateCommand { mut form_state } = std::mem::replace(
+                &mut app.state,
+                AppState::MainView { filter_query: String::new() }
+            ) {
+                form_state.focus_next();
+                app.state = AppState::CreateCommand { form_state };
+            }
         }
 
         // Edit Command state  
@@ -74,24 +84,20 @@ pub fn handle_key_event(app: &mut App, key: KeyCode) {
             if let Some(index) = app.commands.iter().position(|c| c.id == *command_id) {
                 app.commands[index] = command;
             }
-            app.state = AppState::MainView {
-                selected_index: 0,
-                filter_query: String::new(),
-            };
+            return_to_main_view(app);
         }
         (AppState::EditCommand { .. }, KeyCode::Esc) => {
-            app.state = AppState::MainView {
-                selected_index: 0,
-                filter_query: String::new(),
-            };
+            return_to_main_view(app);
         }
-        (AppState::EditCommand { command_id, form_state }, KeyCode::Tab) => {
-            let mut new_form_state = form_state.clone();
-            new_form_state.focus_next();
-            app.state = AppState::EditCommand {
-                command_id: command_id.clone(),
-                form_state: new_form_state,
-            };
+        (AppState::EditCommand { .. }, KeyCode::Tab) => {
+            // Move out of state, modify, move back to avoid unnecessary clones
+            if let AppState::EditCommand { command_id, mut form_state } = std::mem::replace(
+                &mut app.state,
+                AppState::MainView { filter_query: String::new() }
+            ) {
+                form_state.focus_next();
+                app.state = AppState::EditCommand { command_id, form_state };
+            }
         }
 
         // Confirm state
@@ -101,16 +107,10 @@ pub fn handle_key_event(app: &mut App, key: KeyCode) {
                     app.commands.retain(|c| c.id != *id);
                 }
             }
-            app.state = AppState::MainView {
-                selected_index: 0,
-                filter_query: String::new(),
-            };
+            return_to_main_view(app);
         }
         (AppState::Confirm { .. }, KeyCode::Char('n') | KeyCode::Esc) => {
-            app.state = AppState::MainView {
-                selected_index: 0,
-                filter_query: String::new(),
-            };
+            return_to_main_view(app);
         }
 
         _ => {}

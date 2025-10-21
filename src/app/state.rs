@@ -13,8 +13,8 @@ pub enum ConfirmAction {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppState {
     /// Main view showing command list
+    /// Note: selected_index is managed by CommandListState widget, not stored here
     MainView {
-        selected_index: usize,
         filter_query: String,
     },
     /// Create new command form
@@ -157,7 +157,6 @@ impl App {
     pub fn new() -> Self {
         Self {
             state: AppState::MainView {
-                selected_index: 0,
                 filter_query: String::new(),
             },
             should_exit: false,
@@ -166,26 +165,21 @@ impl App {
             command_list_state: CommandListState::new(),
         }
     }
-
-    /// Get the currently selected command index from the command list widget
-    pub fn get_selected_command_index(&self) -> Option<usize> {
+    
+    /// Get the currently selected command index (single source of truth)
+    pub fn selected_index(&self) -> usize {
+        self.command_list_state.selected
+    }
+    
+    /// Get the currently selected command
+    pub fn selected_command(&self) -> Option<&Command> {
         if self.commands.is_empty() {
             return None;
         }
-        
-        // For now, return the selected index from MainView state
-        // The command list widget will be updated to sync with this
-        match &self.state {
-            AppState::MainView { selected_index, .. } => {
-                if *selected_index < self.commands.len() {
-                    Some(*selected_index)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
+        self.commands.get(self.command_list_state.selected)
     }
+
+
 
     /// Returns the title for the current state
     pub fn current_state_title(&self) -> &'static str {
