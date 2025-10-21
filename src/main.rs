@@ -1,5 +1,6 @@
 mod app;
 mod models;
+mod services;
 
 use ratatui::{
     backend::CrosstermBackend,

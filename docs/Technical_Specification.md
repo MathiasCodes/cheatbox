@@ -204,6 +204,118 @@ cheatbox-rust/
 - **`scripts/`**: Build and deployment automation
 - **`assets/`**: Visual documentation and demos
 
+## Configuration
+
+The application supports configuration via TOML files. Configuration files are loaded from the following locations (in order of precedence):
+
+1. `./cheatbox.toml` (current directory)
+2. `$HOME/.config/cheatbox/config.toml` (Linux/macOS)
+3. `%APPDATA%\cheatbox\config.toml` (Windows)
+
+### Configuration Parameters
+
+```toml
+# config/default.toml
+
+[storage]
+# Base directory for storing command and shortcut YAML files
+# Default: $HOME/Cheatbox-Data (Linux/macOS)
+#          %USERPROFILE%/Cheatbox-Data (Windows)
+data_dir = "~/Cheatbox-Data"
+
+# Auto-save changes immediately
+auto_save = true
+
+# Create backup before overwriting files
+create_backups = false
+
+[ui]
+# Theme selection: "dark", "light", "solarized"
+theme = "dark"
+
+# Show line numbers in command list
+show_line_numbers = true
+
+# Enable syntax highlighting for commands
+syntax_highlighting = true
+
+# Wrap long lines in detail view
+wrap_lines = true
+
+[behavior]
+# Confirm before deleting commands
+confirm_delete = true
+
+# Confirm before exiting the application
+confirm_exit = false
+
+# Case-sensitive search
+case_sensitive_search = false
+
+# Fuzzy matching for search
+fuzzy_search = true
+
+[keybindings]
+# Custom keybindings (see config/keybindings.toml for full list)
+# Format: action = "key_combination"
+quit = "q"
+new_command = "n"
+edit_command = "e"
+delete_command = "d"
+copy_to_clipboard = "c"
+search = "/"
+```
+
+### Data Folder Structure
+
+The application expects the following folder structure in the data directory:
+
+```
+$HOME/Cheatbox-Data/
+├── Commands/           # Shell commands (.yaml files)
+│   ├── git-commit.yaml
+│   ├── docker-ps.yaml
+│   └── ...
+└── Shortcuts/          # Keyboard shortcuts (.yaml files)
+    ├── vscode-format.yaml
+    ├── chrome-devtools.yaml
+    └── ...
+```
+
+### YAML File Format
+
+Each command/shortcut is stored as a separate YAML file:
+
+```yaml
+# Example: Commands/git-commit.yaml
+id: "cmd_1234567890"
+type: "Command"
+name: "Git commit with message"
+description: "Commit staged changes with a message"
+command: "git commit -m \"message\""
+category: "Git"
+environment: "terminal"
+tags:
+  - git
+  - version-control
+modified: "2024-01-15T10:30:00Z"
+```
+
+```yaml
+# Example: Shortcuts/vscode-format.yaml
+id: "shortcut_0987654321"
+type: "Shortcut"
+name: "Format document"
+description: "Format the current document in VS Code"
+command: "Shift+Alt+F"
+category: "VSCode"
+environment: "vscode"
+tags:
+  - editor
+  - formatting
+modified: "2024-01-15T10:30:00Z"
+```
+
 ## Core Dependencies (Cargo.toml)
 
 ```toml
@@ -212,26 +324,30 @@ cheatbox-rust/
 ratatui = "0.24"
 crossterm = "0.27"
 
-# Async Runtime
-tokio = { version = "1.0", features = ["full"] }
-
 # Data Handling
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml = "0.8"
+serde_yaml = "0.9"
+
+# Date/Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Error Handling
+anyhow = "1.0"
+thiserror = "1.0"
 
 # Utilities
 clap = { version = "4.0", features = ["derive"] }
-anyhow = "1.0"
-thiserror = "1.0"
 fuzzy-matcher = "0.3"
+uuid = { version = "1.0", features = ["v4", "serde"] }
 
 # Clipboard
 arboard = "3.2"
 
-# Configuration
+# Configuration & File System
 config = "0.13"
-directories = "5.0"
+dirs = "5.0"
+toml = "0.8"
 
 [dev-dependencies]
 tempfile = "3.8"
