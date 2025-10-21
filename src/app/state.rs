@@ -145,6 +145,8 @@ pub struct App {
     pub should_exit: bool,
     /// All commands in the application
     pub commands: Vec<Command>,
+    /// Number of commands loaded (for display in status bar)
+    pub loaded_count: Option<usize>,
 }
 
 impl App {
@@ -157,6 +159,7 @@ impl App {
             },
             should_exit: false,
             commands: Vec::new(),
+            loaded_count: None,
         }
     }
 

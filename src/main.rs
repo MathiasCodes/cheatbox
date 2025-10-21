@@ -11,22 +11,41 @@ use ratatui::{
     Frame, Terminal,
 };
 use crossterm::{
-    event::{self, Event, KeyCode},
+    event::{self, Event},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use std::io;
 
-use app::{App, AppState};
+use app::state::{App, AppState};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = anyhow::Result<T>;
 
-fn main() -> Result<()> {
+async fn load_commands_async() -> Result<Vec<models::Command>> {
+    // Load commands from the configured directory
+    // This will be called asynchronously in the background
+    tokio::task::spawn_blocking(|| -> Result<Vec<models::Command>> {
+        let storage = services::storage::StorageService::new()?;
+        storage.load_all_commands()
+    }).await?
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
     let mut terminal = setup_terminal()?;
     let mut app = App::new();
-    let result = run(&mut terminal, &mut app);
+    
+    // Start async loading of commands in the background
+    let (tx, rx) = std::sync::mpsc::channel();
+    tokio::spawn(async move {
+        if let Ok(commands) = load_commands_async().await {
+            let _ = tx.send(commands);
+        }
+    });
+    
+    let result = run(&mut terminal, &mut app, rx);
     restore_terminal()?;
     result
 }
@@ -45,17 +64,25 @@ fn restore_terminal() -> Result<()> {
     Ok(())
 }
 
-fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> Result<()> {
+fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App, rx: std::sync::mpsc::Receiver<Vec<models::Command>>) -> Result<()> {
     loop {
+        // Check if commands have been loaded
+        if let Ok(commands) = rx.try_recv() {
+            app.loaded_count = Some(commands.len());
+            app.commands = commands;
+        }
+        
         terminal.draw(|frame| {
             draw_ui(frame, app);
         })?;
 
-        if let Event::Key(key) = event::read()? {
-            app::events::handle_key_event(app, key.code);
-            
-            if app.should_exit {
-                break;
+        if event::poll(std::time::Duration::from_millis(100))? {
+            if let Event::Key(key) = event::read()? {
+                app::events::handle_key_event(app, key.code);
+                
+                if app.should_exit {
+                    break;
+                }
             }
         }
     }
@@ -70,7 +97,7 @@ fn draw_ui(frame: &mut Frame, app: &App) {
             Constraint::Min(1),
             Constraint::Length(3),
         ])
-        .split(frame.size());
+        .split(frame.area());
 
     // Header with application name and version
     let title = format!("{} v{}", app.current_state_title(), VERSION);
@@ -148,11 +175,16 @@ fn draw_ui(frame: &mut Frame, app: &App) {
 
     // Status bar with available commands for current state
     let keybindings = app.current_keybindings();
-    let status_text = keybindings
+    let mut status_text = keybindings
         .iter()
         .map(|(key, desc)| format!("[{}] {}", key, desc))
         .collect::<Vec<_>>()
         .join(" | ");
+    
+    // Append loaded count if available
+    if let Some(count) = app.loaded_count {
+        status_text = format!("{} | Loaded: {} commands", status_text, count);
+    }
     
     let status_bar = Paragraph::new(format!(" {} ", status_text))
         .style(Style::default().fg(Color::Black))
