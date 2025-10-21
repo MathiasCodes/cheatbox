@@ -1,4 +1,5 @@
 use crate::models::{Command, CommandType};
+use crate::ui::components::CommandListState;
 use chrono::Utc;
 
 /// Actions that can be confirmed
@@ -147,6 +148,8 @@ pub struct App {
     pub commands: Vec<Command>,
     /// Number of commands loaded (for display in status bar)
     pub loaded_count: Option<usize>,
+    /// Command list widget state
+    pub command_list_state: CommandListState,
 }
 
 impl App {
@@ -160,6 +163,27 @@ impl App {
             should_exit: false,
             commands: Vec::new(),
             loaded_count: None,
+            command_list_state: CommandListState::new(),
+        }
+    }
+
+    /// Get the currently selected command index from the command list widget
+    pub fn get_selected_command_index(&self) -> Option<usize> {
+        if self.commands.is_empty() {
+            return None;
+        }
+        
+        // For now, return the selected index from MainView state
+        // The command list widget will be updated to sync with this
+        match &self.state {
+            AppState::MainView { selected_index, .. } => {
+                if *selected_index < self.commands.len() {
+                    Some(*selected_index)
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
     }
 

@@ -29,21 +29,19 @@ pub fn handle_key_event(app: &mut App, key: KeyCode) {
                 };
             }
         }
-        (AppState::MainView { selected_index, filter_query }, KeyCode::Up) => {
-            if *selected_index > 0 {
-                app.state = AppState::MainView {
-                    selected_index: selected_index - 1,
-                    filter_query: filter_query.clone(),
-                };
-            }
+        (AppState::MainView { filter_query, .. }, KeyCode::Up) => {
+            app.command_list_state.previous();
+            app.state = AppState::MainView {
+                selected_index: app.command_list_state.selected,
+                filter_query: filter_query.clone(),
+            };
         }
-        (AppState::MainView { selected_index, filter_query }, KeyCode::Down) => {
-            if *selected_index < app.commands.len().saturating_sub(1) {
-                app.state = AppState::MainView {
-                    selected_index: selected_index + 1,
-                    filter_query: filter_query.clone(),
-                };
-            }
+        (AppState::MainView { filter_query, .. }, KeyCode::Down) => {
+            app.command_list_state.next();
+            app.state = AppState::MainView {
+                selected_index: app.command_list_state.selected,
+                filter_query: filter_query.clone(),
+            };
         }
 
         // Create Command state

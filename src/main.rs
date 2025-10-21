@@ -1,6 +1,7 @@
 mod app;
 mod models;
 mod services;
+mod ui;
 
 use ratatui::{
     backend::CrosstermBackend,
@@ -18,6 +19,7 @@ use crossterm::{
 use std::io;
 
 use app::state::{App, AppState};
+use ui::components::CommandList;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -89,7 +91,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App, rx:
     Ok(())
 }
 
-fn draw_ui(frame: &mut Frame, app: &App) {
+fn draw_ui(frame: &mut Frame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -114,64 +116,71 @@ fn draw_ui(frame: &mut Frame, app: &App) {
     frame.render_widget(header, chunks[0]);
 
     // Main content area - render based on current state
-    let content = match &app.state {
-        AppState::MainView { selected_index, filter_query } => {
-            let text = if app.commands.is_empty() {
-                "No commands yet.\n\nPress [n] to create your first command!".to_string()
-            } else {
-                format!("Commands: {}\nSelected: {}\nFilter: {}", 
-                    app.commands.len(), 
-                    selected_index + 1,
-                    if filter_query.is_empty() { "None" } else { filter_query })
-            };
-            Paragraph::new(text).alignment(Alignment::Center)
-        }
-        AppState::CreateCommand { form_state } => {
-            let type_str = match form_state.command_type {
-                models::CommandType::ShellCommand => "Shell Command",
-                models::CommandType::KeyboardShortcut => "Keyboard Shortcut",
-            };
-            let shortcut_info = if form_state.command_type == models::CommandType::KeyboardShortcut {
-                "\n\n[F2] Capture keyboard shortcut"
-            } else {
-                ""
-            };
-            Paragraph::new(format!("Creating new {}\n\nType: {}\nName: {}\nDescription: {}\nCommand: {}\nEnvironment: {}\nCategory: {}\nTags: {}{}\n\n[Tab] to navigate fields\n[F10] to save",
-                type_str, type_str, form_state.name, form_state.description, form_state.command, 
-                form_state.environment, form_state.category, form_state.tags, shortcut_info))
-                .alignment(Alignment::Center)
-        }
-        AppState::EditCommand { form_state, .. } => {
-            let type_str = match form_state.command_type {
-                models::CommandType::ShellCommand => "Shell Command",
-                models::CommandType::KeyboardShortcut => "Keyboard Shortcut",
-            };
-            let shortcut_info = if form_state.command_type == models::CommandType::KeyboardShortcut {
-                "\n\n[F2] Capture keyboard shortcut"
-            } else {
-                ""
-            };
-            Paragraph::new(format!("Editing {}\n\nType: {}\nName: {}\nDescription: {}\nCommand: {}\nEnvironment: {}\nCategory: {}\nTags: {}{}\n\n[Tab] to navigate fields\n[F10] to save",
-                type_str, type_str, form_state.name, form_state.description, form_state.command, 
-                form_state.environment, form_state.category, form_state.tags, shortcut_info))
-                .alignment(Alignment::Center)
-        }
-        AppState::Confirm { message, .. } => {
-            Paragraph::new(format!("{}\n\n[y] Yes    [n] No", message))
-                .alignment(Alignment::Center)
+    match &app.state {
+        AppState::MainView { filter_query, .. } => {
+            // Render the grouped command list
+            let command_list = CommandList::new(&app.commands)
+                .filter_query(filter_query)
                 .block(Block::default()
                     .borders(Borders::ALL)
                     .border_set(border::ROUNDED)
-                    .border_style(Style::default().fg(Color::Yellow)))
+                    .border_style(Style::default().fg(Color::White))
+                    .title(" Commands "));
+            
+            frame.render_stateful_widget(command_list, chunks[1], &mut app.command_list_state);
         }
-    };
+        _ => {
+            // For non-main-view states, render the appropriate modal/form
+            let content = match &app.state {
+                AppState::MainView { .. } => unreachable!(),
+                AppState::CreateCommand { form_state } => {
+                    let type_str = match form_state.command_type {
+                        models::CommandType::ShellCommand => "Shell Command",
+                        models::CommandType::KeyboardShortcut => "Keyboard Shortcut",
+                    };
+                    let shortcut_info = if form_state.command_type == models::CommandType::KeyboardShortcut {
+                        "\n\n[F2] Capture keyboard shortcut"
+                    } else {
+                        ""
+                    };
+                    Paragraph::new(format!("Creating new {}\n\nType: {}\nName: {}\nDescription: {}\nCommand: {}\nEnvironment: {}\nCategory: {}\nTags: {}{}\n\n[Tab] to navigate fields\n[F10] to save",
+                        type_str, type_str, form_state.name, form_state.description, form_state.command, 
+                        form_state.environment, form_state.category, form_state.tags, shortcut_info))
+                        .alignment(Alignment::Center)
+                }
+                AppState::EditCommand { form_state, .. } => {
+                    let type_str = match form_state.command_type {
+                        models::CommandType::ShellCommand => "Shell Command",
+                        models::CommandType::KeyboardShortcut => "Keyboard Shortcut",
+                    };
+                    let shortcut_info = if form_state.command_type == models::CommandType::KeyboardShortcut {
+                        "\n\n[F2] Capture keyboard shortcut"
+                    } else {
+                        ""
+                    };
+                    Paragraph::new(format!("Editing {}\n\nType: {}\nName: {}\nDescription: {}\nCommand: {}\nEnvironment: {}\nCategory: {}\nTags: {}{}\n\n[Tab] to navigate fields\n[F10] to save",
+                        type_str, type_str, form_state.name, form_state.description, form_state.command, 
+                        form_state.environment, form_state.category, form_state.tags, shortcut_info))
+                        .alignment(Alignment::Center)
+                }
+                AppState::Confirm { message, .. } => {
+                    Paragraph::new(format!("{}\n\n[y] Yes    [n] No", message))
+                        .alignment(Alignment::Center)
+                        .block(Block::default()
+                            .borders(Borders::ALL)
+                            .border_set(border::ROUNDED)
+                            .border_style(Style::default().fg(Color::Yellow)))
+                }
+            };
     
-    let content_block = content.block(Block::default()
-        .borders(Borders::ALL)
-        .border_set(border::ROUNDED)
-        .border_style(Style::default().fg(Color::White)));
+            let content_block = content.block(Block::default()
+                .borders(Borders::ALL)
+                .border_set(border::ROUNDED)
+                .border_style(Style::default().fg(Color::White)));
     
-    frame.render_widget(content_block, chunks[1]);
+            frame.render_widget(content_block, chunks[1]);
+        }
+    }
 
     // Status bar with available commands for current state
     let keybindings = app.current_keybindings();
