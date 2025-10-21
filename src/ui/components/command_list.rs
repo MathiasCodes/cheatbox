@@ -75,8 +75,8 @@ impl<'a> CommandList<'a> {
     }
 
     /// Group commands by environment and category
-    fn group_commands(&self) -> BTreeMap<String, BTreeMap<String, Vec<usize>>> {
-        let mut groups: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
+    fn group_commands(&self) -> BTreeMap<&str, BTreeMap<&str, Vec<usize>>> {
+        let mut groups: BTreeMap<&str, BTreeMap<&str, Vec<usize>>> = BTreeMap::new();
 
         for (idx, command) in self.commands.iter().enumerate() {
             // Apply filter if present
@@ -84,16 +84,17 @@ impl<'a> CommandList<'a> {
                 continue;
             }
 
+            // Use string slices instead of owned strings to avoid cloning
             let env = if command.environment.is_empty() {
-                "General".to_string()
+                "General"
             } else {
-                command.environment.clone()
+                command.environment.as_str()
             };
 
             let category = if command.category.is_empty() {
-                "Uncategorized".to_string()
+                "Uncategorized"
             } else {
-                command.category.clone()
+                command.category.as_str()
             };
 
             groups
@@ -108,16 +109,16 @@ impl<'a> CommandList<'a> {
     }
 
     /// Convert grouped structure to flat list with metadata
-    fn flatten_groups(&self, groups: &BTreeMap<String, BTreeMap<String, Vec<usize>>>) -> Vec<ListItem> {
+    fn flatten_groups<'b>(&self, groups: &BTreeMap<&'b str, BTreeMap<&'b str, Vec<usize>>>) -> Vec<ListItem<'b>> {
         let mut items = Vec::new();
 
         for (env, categories) in groups {
-            // Add environment header
-            items.push(ListItem::EnvironmentHeader(env.clone()));
+            // Add environment header (no clone needed - use reference)
+            items.push(ListItem::EnvironmentHeader(env));
 
             for (category, indices) in categories {
-                // Add category header
-                items.push(ListItem::CategoryHeader(category.clone()));
+                // Add category header (no clone needed - use reference)
+                items.push(ListItem::CategoryHeader(category));
 
                 // Add commands
                 for &idx in indices {
@@ -131,9 +132,9 @@ impl<'a> CommandList<'a> {
 }
 
 #[derive(Debug, Clone)]
-enum ListItem {
-    EnvironmentHeader(String),
-    CategoryHeader(String),
+enum ListItem<'a> {
+    EnvironmentHeader(&'a str),
+    CategoryHeader(&'a str),
     Command(usize),
 }
 
@@ -202,9 +203,10 @@ impl<'a> StatefulWidget for CommandList<'a> {
 }
 
 impl<'a> CommandList<'a> {
-    fn render_item(&self, item: &ListItem, is_selected: bool) -> Line<'static> {
+    fn render_item<'b>(&self, item: &ListItem<'b>, is_selected: bool) -> Line<'static> {
         match item {
             ListItem::EnvironmentHeader(env) => {
+                // Must allocate for uppercase transformation
                 Line::from(vec![
                     Span::styled("▼ ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
                     Span::styled(
@@ -214,11 +216,12 @@ impl<'a> CommandList<'a> {
                 ])
             }
             ListItem::CategoryHeader(category) => {
+                // Must allocate to return 'static lifetime
                 Line::from(vec![
                     Span::raw("  "),
                     Span::styled("├─ ", Style::default().fg(Color::Yellow)),
                     Span::styled(
-                        category.clone(),
+                        category.to_string(),
                         Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
                     ),
                 ])
@@ -239,6 +242,7 @@ impl<'a> CommandList<'a> {
                         Style::default().fg(Color::White)
                     };
 
+                    // Must allocate to return 'static lifetime
                     Line::from(vec![
                         Span::raw("    "),
                         Span::styled(type_icon, style),
