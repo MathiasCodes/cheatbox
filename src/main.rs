@@ -201,7 +201,7 @@ fn draw_ui(frame: &mut Frame, app: &mut App) {
     }
     
     let status_bar = Paragraph::new(format!(" {} ", status_text))
-        .style(Style::default().fg(Color::Black))
+        .style(Style::default().fg(Color::LightBlue))
         .alignment(Alignment::Center)
         .block(Block::default()
             .borders(Borders::ALL)
