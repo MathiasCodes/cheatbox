@@ -1,0 +1,442 @@
+= Cheatbox Technical Specification
+:toc:
+:toclevels: 2
+
+== Purpose
+
+Cheatbox is a personal reference for keyboard shortcuts and shell commands.
+Its single goal is to make looking up an entry as fast as possible, without leaving the application the user is working in.
+
+This document describes the agreed design of the Rust implementation.
+It replaces the earlier terminal UI design and the Go/Wails implementation, which remains available as a reference only.
+
+== Platforms
+
+[cols="1,3"]
+|===
+|Platform |Support
+
+|Windows 11
+|Full support.
+
+|KDE Plasma 6 on Wayland
+|Full support through a KWin script, see <<kde-integration,KDE integration>>.
+
+|Other Wayland desktops
+|Basic support: the user binds a desktop shortcut to `cheatbox toggle`; no context filter, no window placement.
+
+|X11
+|No X11-specific code.
+Whatever the windowing and hotkey libraries provide without extra code is kept.
+|===
+
+== User interface
+
+Cheatbox has two windows: the launcher popup for looking up entries and the edit window for maintaining them.
+
+=== Launcher popup
+
+The popup is a borderless window that appears centred on the active screen above all other windows.
+Cheatbox runs as a resident process, so the popup appears without start-up delay.
+
+*Opening and closing*:
+
+* A global hotkey toggles the popup.
+  The default is `Win+Y` on Windows and `Meta+Y` on KDE.
+* The popup closes when it loses focus, on `Esc` and after an entry has been used.
+* Data files are reloaded every time the popup opens, so changes made in an editor are picked up without a restart.
+
+*Search*:
+
+* Typing filters the list immediately with fuzzy matching.
+* The search covers name, description, keys or command, category, environment and keywords.
+* Several words narrow the result; each word must match.
+* Without a search term, entries are shown grouped by environment and category, in the order of the data files.
+* With a search term, entries are shown as a flat list ranked by match quality.
+* Entries whose `os` does not match the current operating system are never shown.
+
+*Context filter*:
+
+* When the popup opens, Cheatbox determines the application that was in the foreground.
+* If an environment declares this application in its `detect` section, the list is restricted to that environment.
+* The active context is shown as a chip in front of the search field.
+* `Backspace` in an empty search field removes the context filter.
+
+*Keys*:
+
+[cols="1,3"]
+|===
+|Key |Action
+
+|`↑` / `↓`, `Page Up` / `Page Down`
+|Move the selection.
+
+|`Enter`
+|Copy the selected command (or the keys of the selected shortcut) to the clipboard and close the popup.
+
+|`Ctrl+E`
+|Open the selected entry in the edit window.
+
+|`Ctrl+N`
+|Open the edit window with a new entry in the current context.
+
+|`Backspace` (empty search)
+|Remove the context filter.
+
+|`Esc`
+|Close the popup.
+|===
+
+*Display*:
+
+* Each row shows the name, the keys or command, and the environment and category in a muted style.
+* Keys are rendered as key caps; see <<key-notation,key notation>>.
+* Placeholders such as `<branch>` in commands are highlighted.
+
+=== Edit window
+
+The edit window is a separate, regular application window.
+It is used to create, edit, duplicate and delete entries.
+
+*Fields*:
+
+* Environment: choose an existing environment or enter a new one; a new environment creates a new data file.
+* Type: shortcut or command; fixed once the entry exists.
+* Name, description, category, operating system, keywords.
+* Keys (shortcut editor) or command (text field).
+
+Deleting an entry requires confirmation.
+Saving writes only the affected entry; see <<writing-files,writing data files>>.
+
+[[shortcut-editor]]
+=== Shortcut editor
+
+The shortcut editor is a dedicated input control for the `keys` field.
+It must be at least as comfortable as the Wails implementation.
+
+*Requirements carried over from the Wails implementation*:
+
+* Recording starts when the control gets the focus.
+* A pressed combination is captured with its modifiers in the fixed order `Ctrl`, `Alt`, `Shift`, `Super`.
+* Pressing modifiers alone does not complete a combination.
+* A second combination pressed within two seconds is appended as a sequence.
+* `Esc`, `Backspace`, `Delete`, `Enter` and `Space` can be recorded as keys.
+* Arrow keys are recorded as `←`, `→`, `↑`, `↓`.
+* Letters, including umlauts, are recorded in upper case.
+* `Shift` plus a digit is recorded as the digit, not as the shifted symbol.
+* Dead keys are mapped to the key they represent on the active keyboard layout, including the German layout.
+* The recorded keys are shown as key caps while recording.
+
+*New requirements*:
+
+* Alternatives (`J / ↓`) can be added to an existing value.
+* Sequences longer than two combinations can be recorded.
+* The value can also be edited as plain text in the <<key-notation,key notation>>, as a fallback for combinations the operating system does not pass to applications, for example `Super + Ctrl + →` or shortcuts registered globally in KWin.
+
+== Architecture
+
+Cheatbox is a single executable.
+
+[cols="1,3"]
+|===
+|Module |Responsibility
+
+|`core`
+|Data model, loading and writing data files, search, configuration.
+
+|`platform::windows`
+|Global hotkey, foreground application, showing and hiding the popup, single instance.
+
+|`platform::kde`
+|D-Bus service, embedded KWin script.
+
+|`ui`
+|egui user interface: launcher popup, edit window, shortcut editor.
+|===
+
+=== Process model
+
+* Only one instance runs per user session.
+  A second start (for example `cheatbox toggle`) forwards its request to the running instance and exits.
+* On Windows a named mutex ensures a single instance; requests are forwarded through a named pipe.
+* On Linux the well-known D-Bus name ensures a single instance; requests are D-Bus method calls.
+
+=== Windows integration
+
+* The hotkey is registered with `RegisterHotKey`.
+* The foreground application is determined with `GetForegroundWindow` and the process image name, for example `Code.exe`.
+* The popup is shown and hidden with Win32 calls on the window handle.
+  The hotkey handler runs outside egui's update loop, because eframe may not run the update loop while the window is hidden.
+
+[[kde-integration]]
+=== KDE integration
+
+Wayland does not let applications register global hotkeys, query the active window, keep a window above others or hide and restore a window.
+On KDE these tasks are done by a KWin script embedded in Cheatbox.
+Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no installation and no root rights are needed.
+
+*The KWin script*:
+
+* registers the global shortcut with `registerShortcut`, so it can be changed in the KDE system settings;
+* on the shortcut, reads the resource class of the active window (for example `code`) and passes it to Cheatbox through D-Bus;
+* restores, centres, raises and activates the Cheatbox window and sets it to stay above other windows;
+* hides the Cheatbox window from the task bar and the window switcher.
+
+Cheatbox hides the popup by minimising its window.
+
+[plantuml]
+----
+@startuml
+actor User
+participant KWin
+participant "KWin script" as Script
+participant Cheatbox
+
+Cheatbox -> KWin : load and start script (D-Bus)
+Script -> KWin : registerShortcut(Meta+Y)
+User -> KWin : Meta+Y
+KWin -> Script : shortcut callback
+Script -> KWin : read activeWindow.resourceClass
+Script -> Cheatbox : Activate(resourceClass) (D-Bus)
+Script -> KWin : restore, centre, keep above,\nactivate Cheatbox window
+User -> Cheatbox : search, Enter
+Cheatbox -> KWin : minimise own window
+@enduml
+----
+
+== Data model
+
+=== Data directory
+
+All entries live in TOML files directly in the data directory, one file per environment.
+The file name is only for people; the environment name is taken from the file content.
+
+=== File format
+
+[source,toml]
+----
+name = "Firefox"
+description = "Web browser"   # optional
+
+[detect]                      # optional
+windows = ["firefox.exe"]
+kde = ["firefox"]
+
+[[shortcuts]]
+name = "Open add-ons"
+keys = "Ctrl + Shift + A"
+category = "Miscellaneous"
+description = "Opens the add-ons and themes manager."
+
+[[shortcuts]]
+name = "Close tab"
+keys = "Ctrl + W"
+os = "windows"
+
+[[commands]]
+name = "Show profile directory"
+command = 'explorer.exe "%APPDATA%\Mozilla\Firefox\Profiles"'
+os = "windows"
+keywords = ["settings"]
+----
+
+*Environment fields*:
+
+[cols="1,1,3"]
+|===
+|Field |Required |Meaning
+
+|`name`
+|yes
+|Display name; unique across all files.
+
+|`description`
+|no
+|Short description of the environment.
+
+|`os`
+|no
+|`windows` or `linux`; default for all entries of the environment.
+
+|`detect.windows`
+|no
+|Process image names that select this environment as context on Windows.
+
+|`detect.kde`
+|no
+|Window resource classes that select this environment as context on KDE.
+
+|`shortcuts`
+|no
+|List of keyboard shortcuts.
+
+|`commands`
+|no
+|List of shell commands.
+|===
+
+*Entry fields*:
+
+[cols="1,1,3"]
+|===
+|Field |Required |Meaning
+
+|`name`
+|yes
+|What the entry does.
+
+|`keys`
+|shortcuts only
+|Keys in the <<key-notation,key notation>>.
+
+|`command`
+|commands only
+|The command; placeholders are written as `<name>`.
+
+|`description`
+|no
+|Longer explanation.
+
+|`category`
+|no
+|Group within the environment.
+
+|`os`
+|no
+|`windows` or `linux`; overrides the environment default.
+An entry without `os` applies to all operating systems.
+
+|`keywords`
+|no
+|Additional search terms, for example synonyms.
+|===
+
+Entries that differ between operating systems exist once per operating system, each with its own `os`.
+
+=== Validation
+
+* Unknown fields are errors, so typing mistakes are not silently ignored.
+* Duplicate environment names are errors.
+* A file with errors is skipped; all other files are loaded.
+* Errors are shown in the user interface with file name and line.
+
+[[key-notation]]
+=== Key notation
+
+[cols="1,2,2"]
+|===
+|Separator |Meaning |Example
+
+|` / `
+|Alternatives
+|`J / ↓`
+
+|`, `
+|Sequence, pressed one after the other
+|`G, G` or `Ctrl + K, Ctrl + C`
+
+|` + `
+|Combination, pressed together
+|`Ctrl + Shift + A`
+|===
+
+* Alternatives bind weaker than sequences, and sequences weaker than combinations.
+* All separators contain spaces, so `+`, `,` and `/` remain usable as keys (`Ü, +`).
+* Modifiers are `Ctrl`, `Alt`, `Shift` and `Super`.
+  `Super` is displayed as `Win` on Windows and `Meta` on KDE.
+
+[[writing-files]]
+=== Writing data files
+
+* Files are edited with `toml_edit`, which preserves comments, formatting and the order of all untouched content.
+* An edit is applied to the current file content at the time of saving, not to the content loaded earlier.
+* Entries have no identifier; an entry is located by its list, position and original values.
+  If the entry has changed on disk in the meantime, saving fails with a message.
+* A new entry is inserted after the last entry with the same category, or at the end of its list.
+* A new environment gets a new file named after the environment in lower case, with spaces replaced by hyphens and characters invalid in file names removed.
+* Files are written to a temporary file and then renamed, so a crash cannot leave a half-written file.
+
+== Configuration
+
+Cheatbox reads an optional `config.toml`.
+All settings have defaults, so the file is only needed to change them.
+
+[cols="1,3"]
+|===
+|Setting |Default
+
+|`data_dir`
+|`Cheatbox-Data` in the user's home directory on all platforms.
+The data is maintained by hand and kept in Git, so it lives in a visible location rather than a hidden application data directory.
+
+|`hotkey`
+|`Super+Y`; Windows only, on KDE the shortcut is configured in the system settings
+|===
+
+The configuration file itself is located at `%APPDATA%\Cheatbox\config.toml` on Windows and `$XDG_CONFIG_HOME/cheatbox/config.toml` (usually `~/.config/cheatbox/config.toml`) on Linux.
+
+== Technology
+
+[cols="1,3"]
+|===
+|Crate |Use
+
+|`eframe` / `egui`
+|User interface; windowing through winit with native Wayland support.
+
+|`global-hotkey`
+|Global hotkey on Windows.
+
+|`windows`
+|Win32 calls: foreground window, process name, window visibility, single instance.
+
+|`zbus`
+|D-Bus service and KWin scripting interface on Linux.
+
+|`nucleo-matcher`
+|Fuzzy search.
+
+|`arboard`
+|Clipboard, including Wayland.
+
+|`serde`, `toml`
+|Reading data and configuration files.
+
+|`toml_edit`
+|Writing data files without losing formatting.
+
+|`dirs`
+|Platform-specific default directories.
+|===
+
+== Build and test
+
+* There is no local Rust toolchain on the development machine; building, testing, linting and formatting run in a Docker container.
+* Windows executables for manual testing are cross-compiled with the GNU target.
+* The KDE integration is tested manually on Arch Linux with KDE Plasma 6.
+
+== Migration from the Go/Wails format
+
+The Go/Wails implementation stores one YAML file per entry in `Commands/` and `Shortcuts/`.
+A one-off migration program converts this data:
+
+* Entries are grouped by `environment`; each group becomes one TOML file.
+* Within a file, entries are ordered by category and name.
+* For shortcuts, `command` becomes `keys`.
+* `id`, `type` and `modified` are dropped.
+* `tags` become `keywords`.
+* The sample entries from the old agent instructions (`docker-ps.yaml`, `npm-install.yaml`, `vscode-format.yaml`) are not migrated.
+
+The result is reviewed as a Git diff in the data repository before the old files are deleted.
+
+== Deferred
+
+The following topics are intentionally postponed:
+
+* Detecting tools running inside a terminal (for example yazi or zsh in Kitty), for example through the window title.
+* A shell widget that inserts a command into the shell's command line (`cheatbox pick`).
+* Filling in placeholders before copying a command.
+* Pasting a command directly into the previously active window.
+* Ranking entries by usage.
+* Editing environment settings (`detect`, `os`) in the edit window.
+* A low-level keyboard hook on Windows while the shortcut editor is recording, so combinations reserved by the operating system can be captured as well.
