@@ -133,6 +133,18 @@ It must be at least as comfortable as the Wails implementation.
 * Sequences longer than two combinations can be recorded.
 * The value can also be edited as plain text in the <<key-notation,key notation>>, as a fallback for combinations the operating system does not pass to applications, for example `Super + Ctrl + →` or shortcuts registered globally in KWin.
 
+*Key capture*:
+
+The shortcut editor records raw winit keyboard events, not egui events; see <<design-decisions,design decisions>>.
+
+* The label of a key is taken from the key without modifiers (`key_without_modifiers`), so `Shift + ß` and `Shift + 1` are recorded as such, not as `?` and `!`.
+* Dead keys arrive as dead key events with their character (`^`, `´`) and are recorded immediately, without waiting for the next key.
+* Modifiers are taken from the modifier state, which includes `Super`.
+* `AltGr` arrives as its own key (`AltGraph`).
+  On Windows it is preceded by a synthetic left `Ctrl` key event, which the editor ignores; the modifier state does not report `Ctrl` while `AltGr` is held.
+* Key repeat events are ignored.
+* Left and right modifier keys are distinguished by the key location, not by the modifier state.
+
 == Architecture
 
 Cheatbox is a single executable.
@@ -154,6 +166,10 @@ Cheatbox is a single executable.
 |egui user interface: launcher popup, edit window, shortcut editor.
 |===
 
+The user interface uses egui on a custom integration of winit, egui-winit and egui_glow instead of eframe.
+Cheatbox owns the event loop: it receives every winit event, passes it on to egui and hands raw keyboard events to the shortcut editor while it records.
+It also decides when windows are repainted, independently of whether they are visible.
+
 === Process model
 
 * Only one instance runs per user session.
@@ -165,8 +181,11 @@ Cheatbox is a single executable.
 
 * The hotkey is registered with `RegisterHotKey`.
 * The foreground application is determined with `GetForegroundWindow` and the process image name, for example `Code.exe`.
-* The popup is shown and hidden with Win32 calls on the window handle.
-  The hotkey handler runs outside egui's update loop, because eframe may not run the update loop while the window is hidden.
+* The popup is shown with `ShowWindow` and `SetForegroundWindow` on the window handle and hidden with `ShowWindow`.
+  The popup has keyboard focus 5 to 10 ms after the hotkey.
+* The hotkey handler runs outside the UI update, directly on the hotkey event.
+* Windows reports focus changes several times in quick succession after start-up and after showing the window.
+  Before hiding on focus loss, Cheatbox checks that another window really is in the foreground.
 
 [[kde-integration]]
 === KDE integration
@@ -342,7 +361,7 @@ Entries that differ between operating systems exist once per operating system, e
 
 * Alternatives bind weaker than sequences, and sequences weaker than combinations.
 * All separators contain spaces, so `+`, `,` and `/` remain usable as keys (`Ü, +`).
-* Modifiers are `Ctrl`, `Alt`, `Shift` and `Super`.
+* Modifiers are `Ctrl`, `Alt`, `AltGr`, `Shift` and `Super`.
   `Super` is displayed as `Win` on Windows and `Meta` on KDE.
 
 [[writing-files]]
@@ -381,8 +400,11 @@ The configuration file itself is located at `%APPDATA%\Cheatbox\config.toml` on 
 |===
 |Crate |Use
 
-|`eframe` / `egui`
-|User interface; windowing through winit with native Wayland support.
+|`winit`
+|Windows and event loop, including native Wayland support and layout-aware keyboard events.
+
+|`egui`, `egui-winit`, `egui_glow`, `glutin`
+|User interface, rendered with OpenGL.
 
 |`global-hotkey`
 |Global hotkey on Windows.
@@ -414,6 +436,36 @@ The configuration file itself is located at `%APPDATA%\Cheatbox\config.toml` on 
 * There is no local Rust toolchain on the development machine; building, testing, linting and formatting run in a Docker container.
 * Windows executables for manual testing are cross-compiled with the GNU target.
 * The KDE integration is tested manually on Arch Linux with KDE Plasma 6.
+
+[[design-decisions]]
+== Design decisions
+
+The following decisions are based on spikes on Windows 11 with a German keyboard layout.
+The spike programs are kept on the branch `spike/windows-popup` and are not part of the product.
+
+*Showing the popup with Win32 calls*:
+Toggling the popup with egui viewport commands works, but the popup gets the focus only about 110 ms after the hotkey, because eframe applies the command at the end of a delayed UI pass.
+With `ShowWindow` and `SetForegroundWindow` it takes 5 to 10 ms.
+
+*Raw winit keyboard events instead of egui events*:
+egui reduces keyboard events to its own key set and loses information the shortcut editor needs:
+
+* Characters outside that set, such as `ö` or `ß`, are reported with the name of the key position on a US layout; the character is only available as text input.
+* With `Shift`, the shifted character is reported, so the base key (`ß` for `?`) is lost.
+* Dead keys are reported without their character.
+* `AltGr` is reported as a synthetic `Ctrl` plus right `Alt`, with no modifiers on the following key.
+* `Ctrl+C`, `Ctrl+X` and `Ctrl+V` are reported as copy, cut and paste instead of key presses.
+* `Super` is not available as a modifier.
+
+winit reports all of this correctly on Windows, including the key without modifiers, dead keys with their character, `AltGraph` and `Super`.
+eframe does not expose winit events, so Cheatbox uses its own integration of winit and egui.
+
+*OpenGL instead of wgpu*:
+The eframe spike with its default wgpu renderer used about 366 MB of memory.
+A resident tool should be much lighter, so Cheatbox renders with egui_glow; the memory use is to be measured in the prototype.
+
+*Not yet verified*:
+The keyboard behaviour of winit on KDE Plasma under Wayland is not tested yet; it is part of the KDE spike.
 
 == Migration from the Go/Wails format
 
