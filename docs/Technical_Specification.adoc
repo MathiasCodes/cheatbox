@@ -36,14 +36,18 @@ Cheatbox has two windows: the launcher popup for looking up entries and the edit
 
 === Launcher popup
 
-The popup is a borderless window that appears centred on the active screen above all other windows.
+The popup is a borderless window that appears above all other windows.
+On Windows it is centred on the active screen.
+On KDE it is centred on the mouse cursor, so that the focus policy "focus follows mouse" does not move the focus away immediately; see <<kde-integration,KDE integration>>.
 Cheatbox runs as a resident process, so the popup appears without start-up delay.
 
 *Opening and closing*:
 
 * A global hotkey toggles the popup.
   The default is `Win+Y` on Windows and `Meta+Y` on KDE.
-* The popup closes when it loses focus, on `Esc` and after an entry has been used.
+* The popup closes on `Esc`, after an entry has been used and, unless `hide_on_focus_loss` is disabled, when it loses focus.
+* Focus loss hides the popup only after a short delay, because focus changes are reported several times in quick succession.
+  A new activation cancels a pending hide.
 * Data files are reloaded every time the popup opens, so changes made in an editor are picked up without a restart.
 
 *Search*:
@@ -117,7 +121,7 @@ It must be at least as comfortable as the Wails implementation.
 *Requirements carried over from the Wails implementation*:
 
 * Recording starts when the control gets the focus.
-* A pressed combination is captured with its modifiers in the fixed order `Ctrl`, `Alt`, `Shift`, `Super`.
+* A pressed combination is captured with its modifiers in the fixed order `Ctrl`, `Alt`, `AltGr`, `Shift`, `Super`.
 * Pressing modifiers alone does not complete a combination.
 * A second combination pressed within two seconds is appended as a sequence.
 * `Esc`, `Backspace`, `Delete`, `Enter` and `Space` can be recorded as keys.
@@ -139,10 +143,11 @@ The shortcut editor records raw winit keyboard events, not egui events; see <<de
 
 * The label of a key is taken from the key without modifiers (`key_without_modifiers`), so `Shift + ß` and `Shift + 1` are recorded as such, not as `?` and `!`.
 * Dead keys arrive as dead key events with their character (`^`, `´`) and are recorded immediately, without waiting for the next key.
+  On Linux the key without modifiers of a dead key is a raw xkb keysym (for example `0xFE52` for `^`), which the editor maps to its character with a small table.
 * Modifiers are taken from the modifier state, which includes `Super`.
 * `AltGr` arrives as its own key (`AltGraph`).
   On Windows it is preceded by a synthetic left `Ctrl` key event, which the editor ignores; the modifier state does not report `Ctrl` while `AltGr` is held.
-* Key repeat events are ignored.
+* Key repeat and key release events are ignored; on Linux release events carry text as well.
 * Left and right modifier keys are distinguished by the key location, not by the modifier state.
 
 == Architecture
@@ -176,6 +181,7 @@ It also decides when windows are repainted, independently of whether they are vi
   A second start (for example `cheatbox toggle`) forwards its request to the running instance and exits.
 * On Windows a named mutex ensures a single instance; requests are forwarded through a named pipe.
 * On Linux the well-known D-Bus name ensures a single instance; requests are D-Bus method calls.
+  The name is requested without allowing replacement, because by default a second instance would take the name over.
 
 === Windows integration
 
@@ -198,10 +204,18 @@ Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no ins
 
 * registers the global shortcut with `registerShortcut`, so it can be changed in the KDE system settings;
 * on the shortcut, reads the resource class of the active window (for example `code`) and passes it to Cheatbox through D-Bus;
-* restores, centres, raises and activates the Cheatbox window and sets it to stay above other windows;
-* hides the Cheatbox window from the task bar and the window switcher.
+* restores the Cheatbox window, centres it on the mouse cursor within the work area of the cursor's screen, and activates it;
+* minimises the Cheatbox window when the shortcut is pressed while it is active;
+* sets the Cheatbox window to stay above other windows and hides it from the task bar and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded.
 
+Activation through the script is not blocked by KWin's focus stealing prevention.
 Cheatbox hides the popup by minimising its window.
+The D-Bus service runs on its own thread, because zbus 6 has no blocking API.
+
+*Input method events*:
+While the search field has the focus, KWin answers egui's updates of the input method cursor area with empty preedit events.
+Passing them on to egui triggers a new frame each time, which results in a permanent repaint loop.
+Cheatbox therefore drops empty preedit events unless a non-empty preedit is active.
 
 [plantuml]
 ----
@@ -217,7 +231,7 @@ User -> KWin : Meta+Y
 KWin -> Script : shortcut callback
 Script -> KWin : read activeWindow.resourceClass
 Script -> Cheatbox : Activate(resourceClass) (D-Bus)
-Script -> KWin : restore, centre, keep above,\nactivate Cheatbox window
+Script -> KWin : restore, centre on cursor,\nactivate Cheatbox window
 User -> Cheatbox : search, Enter
 Cheatbox -> KWin : minimise own window
 @enduml
@@ -390,6 +404,9 @@ The data is maintained by hand and kept in Git, so it lives in a visible locatio
 
 |`hotkey`
 |`Super+Y`; Windows only, on KDE the shortcut is configured in the system settings
+
+|`hide_on_focus_loss`
+|`true`; whether the popup closes when it loses focus
 |===
 
 The configuration file itself is located at `%APPDATA%\Cheatbox\config.toml` on Windows and `$XDG_CONFIG_HOME/cheatbox/config.toml` (usually `~/.config/cheatbox/config.toml`) on Linux.
@@ -405,6 +422,7 @@ The configuration file itself is located at `%APPDATA%\Cheatbox\config.toml` on 
 
 |`egui`, `egui-winit`, `egui_glow`, `glutin`
 |User interface, rendered with OpenGL.
+egui has no default features; the feature `default_fonts` is required, otherwise all text is rendered as boxes.
 
 |`global-hotkey`
 |Global hotkey on Windows.
@@ -440,7 +458,7 @@ The configuration file itself is located at `%APPDATA%\Cheatbox\config.toml` on 
 [[design-decisions]]
 == Design decisions
 
-The following decisions are based on spikes on Windows 11 with a German keyboard layout.
+The following decisions are based on spikes on Windows 11 and on Arch Linux with KDE Plasma 6 on Wayland, both with a German keyboard layout.
 The spike programs are kept on the branch `spike/windows-popup` and are not part of the product.
 
 *Showing the popup with Win32 calls*:
@@ -457,15 +475,25 @@ egui reduces keyboard events to its own key set and loses information the shortc
 * `Ctrl+C`, `Ctrl+X` and `Ctrl+V` are reported as copy, cut and paste instead of key presses.
 * `Super` is not available as a modifier.
 
-winit reports all of this correctly on Windows, including the key without modifiers, dead keys with their character, `AltGraph` and `Super`.
+winit reports all of this correctly on Windows and on KDE Wayland, including the key without modifiers, dead keys with their character, `AltGraph` and `Super`.
+The only gap is the key without modifiers of dead keys on Linux; see <<shortcut-editor,shortcut editor>>.
 eframe does not expose winit events, so Cheatbox uses its own integration of winit and egui.
 
 *OpenGL instead of wgpu*:
-The eframe spike with its default wgpu renderer used about 366 MB of memory.
-A resident tool should be much lighter, so Cheatbox renders with egui_glow; the memory use is to be measured in the prototype.
+The eframe spike with its default wgpu renderer used about 350 MB of memory on Windows.
+The own integration with egui_glow uses about 75 MB on Windows and on KDE.
 
-*Not yet verified*:
-The keyboard behaviour of winit on KDE Plasma under Wayland is not tested yet; it is part of the KDE spike.
+*KWin script*:
+The KDE spike confirmed that a KWin script loaded at runtime over D-Bus registers the global shortcut, reports the active window's resource class and activates the popup without being blocked by focus stealing prevention.
+
+== Open issues
+
+The following points showed up in the KDE spike and are to be resolved on a Linux machine:
+
+* With the tiling script Krohnkite, the popup is tiled instead of floating, even when its resource class is entered as a floating or ignored window in Krohnkite's settings.
+  KWin reports the resource name as the executable name, which may be what Krohnkite compares against.
+* With the focus policy "focus follows mouse", the popup lost the focus after small mouse movements while it was tiled; whether centring on the cursor solves this is not verified yet.
+* The 200 ms timer for hiding on focus loss once fired about two seconds late on Wayland.
 
 == Migration from the Go/Wails format
 
