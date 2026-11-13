@@ -10,8 +10,8 @@ Cheatbox is the reference implementation; the rules are written so that they app
 
 The style guide does not prescribe the language of the user interface; examples are in English.
 
-This version covers design tokens, the theme, widgets, window types and interaction.
-Feedback, platform integration and code patterns are to be added.
+This version covers design tokens, the theme, widgets, window types, interaction, feedback, and language and formats.
+Platform integration and code patterns are to be added.
 
 == Principles
 
@@ -548,3 +548,108 @@ Example: the Serilog Editor.
 * Tooltips are shown on disabled controls as well.
 * Tooltips appear after egui's default delay.
   An application may shorten it for a reason, such as the Serilog Editor, which shows them at once like its C# predecessor.
+
+[[feedback]]
+== Feedback
+
+=== Where feedback goes
+
+[cols="1,2,2"]
+|===
+|Scope |Place |Example
+
+|Field
+|Directly below the field, see <<widgets,widgets>>
+|"Required" below an empty name
+
+|Window
+|Main window: the status line.
+Secondary window: above the button bar.
+Launcher popup: a message area at the bottom.
+|A write error in Cheatbox's edit window
+
+|Blocking
+|A message or confirmation dialog
+|A file changed on disk while the Serilog Editor saved it
+
+|Element
+|At the element itself, never by colour alone
+|A file in a list that could not be loaded
+|===
+
+=== Rules
+
+* Success usually shows itself: a window closes, a list updates, a popup disappears after copying.
+  An explicit success message appears only where the result is not visible, such as a value applied immediately; there are no toasts.
+* A message stays until a newer one replaces it or its cause is resolved; nothing disappears after a timeout.
+* A dialog appears where the user has to decide, such as reloading a changed file, or where an error would otherwise go unnoticed, such as a failed background search.
+  An application may show errors of an action in a dialog as well as in the status line.
+  Several dialogs are shown one after the other; an identical one only once.
+* Messages are full sentences: what happened, naming the object, then the technical cause after a colon and, where possible, what to do.
+  Example: "The entry could not be saved: firefox.toml changed on disk. Reopen it and try again."
+* Errors in a status line or message area are drawn in `danger` and start with the error prefix of the <<language-and-formats,user interface language>>, so that they are recognisable without colour.
+
+=== Status line
+
+* A main window may have a status line; launcher popups and secondary windows have none.
+* It shows the latest message in one line of `Body` text, preceded by the date and time in the format of the user interface language.
+* A message too long for the line is truncated with "…", and its tooltip shows the full text.
+
+=== Empty states
+
+* An empty area shows a muted text, centred in the area, that says why it is empty and what to do.
+  Examples: "No entries. Press Ctrl+N to add one.", "No matches for ‘git’."
+
+=== Operations in progress
+
+An operation that takes noticeably long, about a second or more, shows that it is running:
+
+* a status text, such as "Searching…", optionally with egui's spinner;
+* controls that cannot be used meanwhile are disabled;
+* the operation can be stopped.
+
+[[language-and-formats]]
+== Language and formats
+
+=== Language
+
+* An application has one user interface language, such as English for Cheatbox and German for the Serilog Editor.
+* While it has one language, the visible texts are named constants at the top of their module.
+* Once an application needs a second language, it uses `rust-i18n`, as Sinota does:
+** catalogues `locales/en.yml`, `locales/de.yml` and so on, registered with `i18n!("locales", fallback = "en")`, and texts looked up with `t!`;
+** the language comes from the configuration and is set once at start-up, never changed afterwards;
+** only the user interface is translated; error messages of the core, keys and symbols stay unchanged;
+** a test checks that every catalogue has exactly the keys of the English one;
+** tests pass the language explicitly, such as `t!(key, locale = "de")`, and never set the global one, so that they can run in parallel.
+
+=== Formats
+
+Formats follow the user interface language, not the system's regional settings, so that a German user interface on an English Windows does not show English dates.
+With several languages, the formats are part of the catalogues.
+
+[cols="1,2,2"]
+|===
+| |German |English (British)
+
+|Date and time
+|`13.11.2026 18:24:59`
+|`13/11/2026 18:24:59`
+
+|Quotation marks
+|„git“
+|‘git’
+
+|Ellipsis
+|… (one character)
+|… (one character)
+
+|Error prefix
+|Fehler:
+|Error:
+
+|Key names in texts
+|`Strg`, `Umschalt`, `Entf`
+|`Ctrl`, `Shift`, `Del`
+|===
+
+Key names in data formats, such as the key notation of Cheatbox's data files, are not user interface text and do not change with the language.
