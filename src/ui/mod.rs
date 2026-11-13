@@ -6,6 +6,7 @@ mod edit_window;
 mod egui_window;
 mod fonts;
 mod gl_window;
+mod icon;
 mod popup;
 mod shortcut_editor;
 mod theme;

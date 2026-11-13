@@ -245,6 +245,7 @@ impl Popup {
             .with_resizable(false)
             .with_decorations(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_window_icon(super::icon::app_icon())
             .with_visible(false);
         if let Some(monitor) = event_loop.primary_monitor() {
             let window: PhysicalSize<u32> = SIZE.to_physical(monitor.scale_factor());

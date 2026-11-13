@@ -111,6 +111,7 @@ The environment is that of the context chip, else that of the selected entry; th
 * Spacing, fonts and colours follow the link:ui-styleguide.adoc[UI style guide].
   Both windows follow the system's light or dark mode; if the system does not report it, they are light.
 * A row under the mouse pointer is highlighted.
+* Both windows show the application icon, a key cap with a question mark; on Windows the executable has the same icon.
 
 === Edit window
 
@@ -638,6 +639,8 @@ One clipboard object is kept for the lifetime of the process.
 
 * There is no local Rust toolchain on the development machine; building, testing, linting and formatting run in a Docker container.
 * Windows executables for manual testing are cross-compiled with the GNU target.
+  `build.rs` embeds `resources/cheatbox.ico` and the product name with the MinGW-w64 resource compiler.
+* `resources/cheatbox.svg` is the source of the icon; `tools/render-icon.sh` renders it into `resources/cheatbox.ico` (bitmaps up to 64 px, which the windows use, and a 256 px PNG) and runs in the container with the packages `librsvg2-bin` and `icoutils`.
 * The KDE integration is tested manually on Arch Linux with KDE Plasma 6.
 
 [[design-decisions]]

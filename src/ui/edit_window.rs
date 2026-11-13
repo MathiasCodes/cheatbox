@@ -154,6 +154,7 @@ impl EditWindow {
             .with_inner_size(SIZE)
             .with_min_inner_size(MIN_SIZE)
             .with_resizable(true)
+            .with_window_icon(super::icon::app_icon())
             .with_visible(false);
         #[cfg(target_os = "linux")]
         {
