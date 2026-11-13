@@ -1,9 +1,13 @@
-//! Display logic without GUI dependencies: grouping, key caps, placeholders, errors.
+//! Display logic without GUI dependencies: grouping, search results, key caps,
+//! placeholders, errors.
 
 use std::ops::Range;
 use std::path::Path;
 
-use cheatbox::core::{Environment, KeySpec, LoadError, Os};
+use cheatbox::core::{
+    Environment, Field, KeySpec, LoadError, Os, Query, Searcher, command_fields, rank,
+    shortcut_fields,
+};
 
 /// Reference to an entry of an environment, by position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,12 +31,16 @@ pub struct EntryList {
     pub groups: Vec<Group>,
 }
 
-/// Groups the entries applying to `os` by environment and category. Environments
-/// keep their order; categories appear in the order of their first entry
-/// (shortcuts before commands) and entries keep their file order.
-pub fn group_entries(environments: &[Environment], os: Os) -> EntryList {
+/// Groups the entries applying to `os` by environment and category, restricted to
+/// the environment with the index `context`, if given. Environments keep their
+/// order; categories appear in the order of their first entry (shortcuts before
+/// commands) and entries keep their file order.
+pub fn group_entries(environments: &[Environment], os: Os, context: Option<usize>) -> EntryList {
     let mut list = EntryList::default();
     for (env_index, environment) in environments.iter().enumerate() {
+        if context.is_some_and(|context| context != env_index) {
+            continue;
+        }
         let mut groups: Vec<(Option<&str>, Vec<EntryRef>)> = Vec::new();
         for (index, shortcut) in environment.shortcuts.iter().enumerate() {
             if shortcut.applies_to(environment, os) {
@@ -75,6 +83,75 @@ fn add_to_group<'a>(
     match groups.iter_mut().find(|(c, _)| *c == category) {
         Some((_, entries)) => entries.push(entry),
         None => groups.push((category, vec![entry])),
+    }
+}
+
+/// Searchable fields of an entry.
+fn entry_fields(environments: &[Environment], entry: EntryRef, os: Os) -> Vec<Field<'_>> {
+    match entry {
+        EntryRef::Shortcut { environment, index } => {
+            let environment = &environments[environment];
+            shortcut_fields(environment, &environment.shortcuts[index], os)
+        }
+        EntryRef::Command { environment, index } => {
+            let environment = &environments[environment];
+            command_fields(environment, &environment.commands[index])
+        }
+    }
+}
+
+/// The `entries` matching `query`, ranked by score; equal scores keep their order.
+pub fn search_entries(
+    environments: &[Environment],
+    entries: &[EntryRef],
+    query: &Query,
+    searcher: &mut Searcher,
+    os: Os,
+) -> Vec<EntryRef> {
+    rank(entries.iter().copied(), |&entry| {
+        searcher.score(query, &entry_fields(environments, entry, os))
+    })
+}
+
+/// Name of an entry.
+pub fn entry_name(environments: &[Environment], entry: EntryRef) -> &str {
+    match entry {
+        EntryRef::Shortcut { environment, index } => {
+            &environments[environment].shortcuts[index].name
+        }
+        EntryRef::Command { environment, index } => &environments[environment].commands[index].name,
+    }
+}
+
+/// Environment and category of an entry, as shown in the search results.
+pub fn entry_location(environments: &[Environment], entry: EntryRef) -> String {
+    let (environment, category) = match entry {
+        EntryRef::Shortcut { environment, index } => {
+            let env = &environments[environment];
+            (env, env.shortcuts[index].category.as_deref())
+        }
+        EntryRef::Command { environment, index } => {
+            let env = &environments[environment];
+            (env, env.commands[index].category.as_deref())
+        }
+    };
+    match category.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(category) => format!("{} · {category}", environment.name),
+        None => environment.name.clone(),
+    }
+}
+
+/// Text copied to the clipboard for an entry: the command, or the keys of a
+/// shortcut as displayed on `os` (unparsable keys verbatim).
+pub fn copy_text(environments: &[Environment], entry: EntryRef, os: Os) -> String {
+    match entry {
+        EntryRef::Shortcut { environment, index } => {
+            let keys = &environments[environment].shortcuts[index].keys;
+            KeySpec::parse(keys).map_or_else(|_| keys.clone(), |spec| spec.display_for(os))
+        }
+        EntryRef::Command { environment, index } => {
+            environments[environment].commands[index].command.clone()
+        }
     }
 }
 
@@ -224,7 +301,7 @@ mod tests {
                 ..Environment::default()
             },
         ];
-        let list = group_entries(&environments, Os::Linux);
+        let list = group_entries(&environments, Os::Linux, None);
         assert_eq!(
             groups(&list),
             [
@@ -284,7 +361,7 @@ mod tests {
                 ..Environment::default()
             },
         ];
-        let list = group_entries(&environments, Os::Linux);
+        let list = group_entries(&environments, Os::Linux, None);
         assert_eq!(
             list.entries,
             [
@@ -299,7 +376,12 @@ mod tests {
             ]
         );
         assert_eq!(groups(&list), [(0, None, 2)]);
-        assert_eq!(group_entries(&environments, Os::Windows).entries.len(), 3);
+        assert_eq!(
+            group_entries(&environments, Os::Windows, None)
+                .entries
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -310,9 +392,121 @@ mod tests {
             ..Environment::default()
         }];
         assert_eq!(
-            groups(&group_entries(&environments, Os::Linux)),
+            groups(&group_entries(&environments, Os::Linux, None)),
             [(0, None, 2)]
         );
+    }
+
+    fn sample() -> Vec<Environment> {
+        vec![
+            Environment {
+                name: "Firefox".to_string(),
+                shortcuts: vec![
+                    Shortcut {
+                        name: "Close tab".to_string(),
+                        keys: "Ctrl + W".to_string(),
+                        category: Some("Tabs".to_string()),
+                        ..Shortcut::default()
+                    },
+                    Shortcut {
+                        name: "Open add-ons".to_string(),
+                        keys: "Super + Shift + A".to_string(),
+                        ..Shortcut::default()
+                    },
+                ],
+                ..Environment::default()
+            },
+            Environment {
+                name: "Git".to_string(),
+                commands: vec![Command {
+                    name: "Switch tab".to_string(),
+                    command: "git switch <branch>".to_string(),
+                    keywords: vec!["close".to_string()],
+                    ..Command::default()
+                }],
+                ..Environment::default()
+            },
+        ]
+    }
+
+    const CLOSE_TAB: EntryRef = EntryRef::Shortcut {
+        environment: 0,
+        index: 0,
+    };
+    const ADD_ONS: EntryRef = EntryRef::Shortcut {
+        environment: 0,
+        index: 1,
+    };
+    const SWITCH: EntryRef = EntryRef::Command {
+        environment: 1,
+        index: 0,
+    };
+
+    #[test]
+    fn context_restricts_to_one_environment() {
+        let environments = sample();
+        let list = group_entries(&environments, Os::Linux, Some(1));
+        assert_eq!(list.entries, [SWITCH]);
+        assert_eq!(groups(&list), [(1, None, 1)]);
+    }
+
+    fn search(query: &str, entries: &[EntryRef]) -> Vec<EntryRef> {
+        let environments = sample();
+        let mut searcher = Searcher::default();
+        search_entries(
+            &environments,
+            entries,
+            &Query::new(query),
+            &mut searcher,
+            Os::Windows,
+        )
+    }
+
+    #[test]
+    fn search_ranks_name_matches_first() {
+        let all = [CLOSE_TAB, ADD_ONS, SWITCH];
+        // "close tab" matches the name of the shortcut, but only a keyword and
+        // the name of the command.
+        assert_eq!(search("close tab", &all), [CLOSE_TAB, SWITCH]);
+        assert_eq!(search("git", &all), [SWITCH]);
+        assert_eq!(search("zzz", &all), []);
+    }
+
+    #[test]
+    fn search_matches_keys_as_displayed() {
+        assert_eq!(search("win shift", &[CLOSE_TAB, ADD_ONS]), [ADD_ONS]);
+    }
+
+    #[test]
+    fn search_keeps_data_order_for_equal_scores() {
+        assert_eq!(
+            search("firefox", &[ADD_ONS, CLOSE_TAB]),
+            [ADD_ONS, CLOSE_TAB]
+        );
+    }
+
+    #[test]
+    fn copy_text_uses_display_form_of_keys() {
+        let environments = sample();
+        assert_eq!(
+            copy_text(&environments, ADD_ONS, Os::Windows),
+            "Shift + Win + A"
+        );
+        assert_eq!(
+            copy_text(&environments, SWITCH, Os::Windows),
+            "git switch <branch>"
+        );
+        let mut environments = sample();
+        environments[0].shortcuts[0].keys = "Ctrl + ".to_string();
+        assert_eq!(copy_text(&environments, CLOSE_TAB, Os::Linux), "Ctrl + ");
+    }
+
+    #[test]
+    fn entry_location_and_name() {
+        let environments = sample();
+        assert_eq!(entry_location(&environments, CLOSE_TAB), "Firefox · Tabs");
+        assert_eq!(entry_location(&environments, SWITCH), "Git");
+        assert_eq!(entry_name(&environments, SWITCH), "Switch tab");
     }
 
     fn caps(input: &str, os: Os) -> Vec<KeyToken> {

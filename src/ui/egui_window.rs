@@ -71,6 +71,11 @@ impl EguiWindow {
         &self.gl_window.window
     }
 
+    /// Whether the first frame has been painted, so the window can be shown.
+    pub fn is_painted(&self) -> bool {
+        self.painted
+    }
+
     /// Passes a window event on to egui and requests a redraw if egui needs one.
     pub fn on_window_event(&mut self, event: &WindowEvent) {
         match event {

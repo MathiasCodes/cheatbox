@@ -54,15 +54,18 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 
 * Typing filters the list immediately with fuzzy matching.
 * The search covers name, description, keys or command, category, environment and keywords.
-* Several words narrow the result; each word must match.
+* Several words narrow the result; each word must match at least one of these fields.
+* Matching ignores case and normalises Unicode, so `offne` finds `Öffne`.
+* The score of an entry is the sum over all words of the best field score; the name counts twice.
 * Without a search term, entries are shown grouped by environment and category, in the order of the data files.
-* With a search term, entries are shown as a flat list ranked by match quality.
+* With a search term, entries are shown as a flat list ranked by match quality; entries with the same score keep the order of the list without a search term.
 * Entries whose `os` does not match the current operating system are never shown.
 
 *Context filter*:
 
 * When the popup opens, Cheatbox determines the application that was in the foreground.
 * If an environment declares this application in its `detect` section, the list is restricted to that environment.
+  Names are compared case-insensitively.
 * The active context is shown as a chip in front of the search field.
 * `Backspace` in an empty search field removes the context filter.
 
@@ -76,7 +79,8 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 |Move the selection.
 
 |`Enter`
-|Copy the selected command (or the keys of the selected shortcut) to the clipboard and close the popup.
+|Copy the selected command (or the keys of the selected shortcut, as displayed) to the clipboard and close the popup.
+If copying fails, the popup stays open and shows the error.
 
 |`Ctrl+E`
 |Open the selected entry in the edit window.
@@ -181,15 +185,49 @@ It also decides when windows are repainted, independently of whether they are vi
 * Only one instance runs per user session.
   A second start (for example `cheatbox toggle`) forwards its request to the running instance and exits.
 * On Windows a named mutex ensures a single instance; requests are forwarded through a named pipe.
+  The mutex is `Local\Cheatbox.Instance`, the pipe `\\.\pipe\Cheatbox.<session id>`, because pipe names are not per session.
+  A request is one line with the command name (`show`, `toggle` or `quit`); the pipe rejects remote clients.
+* The forwarding instance allows the running instance to take the foreground (`AllowSetForegroundWindow`), so the popup gets the focus when it is shown from a terminal or a desktop shortcut.
 * On Linux the well-known D-Bus name ensures a single instance; requests are D-Bus method calls.
   The name is requested without allowing replacement, because by default a second instance would take the name over.
 
+*Command line*:
+
+[cols="1,3"]
+|===
+|Command |Action
+
+|`cheatbox`
+|Starts the resident instance with the popup hidden, for example at login.
+If an instance is already running, the popup is shown instead.
+
+|`cheatbox show`
+|Shows the popup; starts the instance first if none is running.
+
+|`cheatbox toggle`
+|Shows or hides the popup; starts the instance first if none is running.
+
+|`cheatbox quit`
+|Asks the running instance to exit.
+
+|`cheatbox --help`
+|Shows the usage.
+|===
+
+On platforms without a resident integration (currently everything except Windows), the popup is shown at start and the process exits when the popup closes.
+
 === Windows integration
 
-* The hotkey is registered with `RegisterHotKey`.
+* The hotkey is registered with `RegisterHotKey` through `global-hotkey`.
+  The `hotkey` setting is read in the <<key-notation,key notation>> and must be a single combination; `AltGr` is not supported.
+  An invalid or unavailable hotkey is shown in the error area of the popup.
 * The foreground application is determined with `GetForegroundWindow` and the process image name, for example `Code.exe`.
 * The popup is shown with `ShowWindow` and `SetForegroundWindow` on the window handle and hidden with `ShowWindow`.
   The popup has keyboard focus 5 to 10 ms after the hotkey.
+* Before it is shown, the popup is centred on the work area of the monitor of the foreground window, in physical pixels.
+  When winit rescales it for a monitor with another DPI, it is centred again.
+* The popup is not shown in the task bar.
+* The popup is cleared when it is hidden and painted while hidden, so it never shows stale content.
 * The hotkey handler runs outside the UI update, directly on the hotkey event.
 * Windows reports focus changes several times in quick succession after start-up and after showing the window.
   Before hiding on focus loss, Cheatbox checks that another window really is in the foreground.

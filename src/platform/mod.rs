@@ -1,9 +1,94 @@
-//! Platform integration: showing and hiding the popup.
+//! Platform integration: single instance, forwarded requests, global hotkey,
+//! showing and hiding the popup.
 //!
-//! For now only the generic winit implementation exists. Windows (`ShowWindow` and
-//! `SetForegroundWindow`, hotkey, single instance) follows in milestone 4, KDE
-//! (D-Bus service and KWin script) in milestone 6.
+//! Windows has its own implementation (`ShowWindow` and `SetForegroundWindow`,
+//! hotkey, named mutex and pipe). All other platforms use the generic winit
+//! fallback for now; KDE (D-Bus service and KWin script) follows in milestone 6.
 
+#[cfg(not(windows))]
 mod generic;
+#[cfg(windows)]
+mod windows;
 
-pub use generic::{hide_popup, show_popup};
+#[cfg(windows)]
+use self::windows as imp;
+#[cfg(not(windows))]
+use generic as imp;
+
+pub use imp::{
+    InstanceGuard, PopupControl, RESIDENT, acquire_instance, attach_console, forward,
+    start_request_server,
+};
+
+/// A request to the running instance, from the command line or forwarded by a
+/// second instance. Forwarded requests are sent as one line with the request name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    Show,
+    Toggle,
+    Quit,
+}
+
+impl Request {
+    /// Name on the command line and in the forwarding protocol.
+    pub fn name(self) -> &'static str {
+        match self {
+            Request::Show => "show",
+            Request::Toggle => "toggle",
+            Request::Quit => "quit",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Request> {
+        [Request::Show, Request::Toggle, Request::Quit]
+            .into_iter()
+            .find(|request| request.name() == name)
+    }
+
+    /// The request as sent to the running instance, terminated by a line feed.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn to_line(self) -> String {
+        format!("{}\n", self.name())
+    }
+
+    /// Parses a received line; surrounding white space is ignored.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn parse_line(line: &str) -> Option<Request> {
+        Request::from_name(line.trim())
+    }
+}
+
+/// What the platform reports to the application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformEvent {
+    /// The popup was shown. `context` identifies the application that was in the
+    /// foreground before: the process image name on Windows, for example `Code.exe`.
+    Activated { context: Option<String> },
+    /// The platform hid the popup, for example on the hotkey.
+    Hidden,
+}
+
+/// Result of [`acquire_instance`].
+pub enum Instance {
+    /// This process is the only instance; keep the guard until it exits.
+    Primary(InstanceGuard),
+    /// Another instance is running; forward the request to it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Secondary,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_lines_round_trip() {
+        for request in [Request::Show, Request::Toggle, Request::Quit] {
+            assert_eq!(Request::parse_line(&request.to_line()), Some(request));
+        }
+        assert_eq!(Request::to_line(Request::Toggle), "toggle\n");
+        assert_eq!(Request::parse_line(" show\r\n"), Some(Request::Show));
+        assert_eq!(Request::parse_line("Show"), None);
+        assert_eq!(Request::parse_line(""), None);
+    }
+}

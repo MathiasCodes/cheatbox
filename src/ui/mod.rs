@@ -9,15 +9,34 @@ mod popup;
 use cheatbox::core::{Config, LoadError};
 use winit::event_loop::EventLoop;
 
-use app::{App, UserEvent};
+use crate::platform;
+use app::{App, Settings, UserEvent};
 use popup::Popup;
 
-/// Loads the data, shows the popup and runs the event loop until the application exits.
-pub fn run(config: &Config, config_error: Option<LoadError>) -> Result<(), String> {
+/// Loads the data, runs the event loop with the popup and serves requests of
+/// other instances until the application exits. The popup is shown at start if
+/// `show` is set or the platform has no resident process.
+pub fn run(config: &Config, config_error: Option<LoadError>, show: bool) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| format!("cannot create event loop: {error}"))?;
-    let mut app = App::new(event_loop.create_proxy(), Popup::new(config, config_error));
+    let mut popup = Popup::new(config, config_error);
+
+    let proxy = event_loop.create_proxy();
+    let server = platform::start_request_server(move |request| {
+        // Fails only when the event loop has exited.
+        let _ = proxy.send_event(UserEvent::Request(request));
+    });
+    if let Err(error) = server {
+        popup.add_platform_error(error);
+    }
+
+    let settings = Settings {
+        hotkey: config.hotkey.clone(),
+        hide_on_focus_loss: config.hide_on_focus_loss,
+        show_at_start: show || !platform::RESIDENT,
+    };
+    let mut app = App::new(event_loop.create_proxy(), popup, settings);
     event_loop
         .run_app(&mut app)
         .map_err(|error| format!("event loop error: {error}"))?;

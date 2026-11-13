@@ -1,22 +1,34 @@
 //! The application: owns the event loop, the windows and their content.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::event::{KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
-use winit::window::WindowId;
+use winit::window::{Window, WindowId};
 
 use super::egui_window::EguiWindow;
 use super::popup::{Popup, PopupAction};
-use crate::platform;
+use crate::platform::{self, PlatformEvent, PopupControl, Request};
+
+/// Delay before the popup hides after losing the focus; focus changes are reported
+/// several times in quick succession, and a new activation cancels the hide.
+const FOCUS_LOSS_DELAY: Duration = Duration::from_millis(200);
 
 /// Events sent to the event loop from outside winit.
 #[derive(Debug)]
 pub enum UserEvent {
     /// egui asks for a repaint of `window` after `delay`.
     Repaint { window: WindowId, delay: Duration },
+    /// The popup was shown; `context` identifies the application that was in the
+    /// foreground before (the process image name on Windows).
+    Activate { context: Option<String> },
+    /// The platform hid the popup (hotkey).
+    Hidden,
+    /// A request from the command line of a second instance.
+    Request(Request),
 }
 
 /// What a window shows; milestone 5 adds the edit window.
@@ -30,22 +42,42 @@ struct ManagedWindow {
     kind: WindowKind,
 }
 
+/// Settings of the application that come from the configuration.
+pub struct Settings {
+    /// The `hotkey` setting, not yet parsed.
+    pub hotkey: String,
+    pub hide_on_focus_loss: bool,
+    /// Show the popup as soon as its first frame is painted.
+    pub show_at_start: bool,
+}
+
 pub struct App {
     proxy: EventLoopProxy<UserEvent>,
+    settings: Settings,
     windows: HashMap<WindowId, ManagedWindow>,
     popup: Popup,
     popup_window: Option<WindowId>,
+    control: Option<PopupControl>,
+    /// A request to show or toggle the popup that arrived before its first frame.
+    pending: Option<Request>,
+    /// When the popup hides after losing the focus.
+    hide_at: Option<Instant>,
     /// Fatal error that ended the event loop.
     error: Option<String>,
 }
 
 impl App {
-    pub fn new(proxy: EventLoopProxy<UserEvent>, popup: Popup) -> Self {
+    pub fn new(proxy: EventLoopProxy<UserEvent>, popup: Popup, settings: Settings) -> Self {
+        let pending = settings.show_at_start.then_some(Request::Show);
         Self {
             proxy,
+            settings,
             windows: HashMap::new(),
             popup,
             popup_window: None,
+            control: None,
+            pending,
+            hide_at: None,
             error: None,
         }
     }
@@ -74,6 +106,82 @@ impl App {
         Ok(id)
     }
 
+    /// Creates the popup window and takes control of it (hotkey, showing, hiding).
+    fn create_popup(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let id = self.create_window(event_loop, WindowKind::Popup)?;
+        self.popup_window = Some(id);
+        let window = self.windows[&id].egui.window();
+        // The callback must be `Sync`; the proxy is not on every platform.
+        let proxy = Mutex::new(self.proxy.clone());
+        let notify = move |event: PlatformEvent| {
+            let event = match event {
+                PlatformEvent::Activated { context } => UserEvent::Activate { context },
+                PlatformEvent::Hidden => UserEvent::Hidden,
+            };
+            if let Ok(proxy) = proxy.lock() {
+                // Fails only when the event loop has exited.
+                let _ = proxy.send_event(event);
+            }
+        };
+        let (control, errors) = PopupControl::new(window, &self.settings.hotkey, notify)?;
+        for error in errors {
+            self.popup.add_platform_error(error);
+        }
+        self.control = Some(control);
+        Ok(())
+    }
+
+    /// The popup window and its control, once both exist.
+    fn popup_parts(&self) -> Option<(&ManagedWindow, &PopupControl)> {
+        let managed = self.windows.get(&self.popup_window?)?;
+        Some((managed, self.control.as_ref()?))
+    }
+
+    fn popup_os_window(&self) -> Option<&Window> {
+        self.popup_parts().map(|(managed, _)| managed.egui.window())
+    }
+
+    fn request_popup_redraw(&self) {
+        if let Some(window) = self.popup_os_window() {
+            window.request_redraw();
+        }
+    }
+
+    /// Shows or toggles the popup; deferred until its first frame is painted, so
+    /// no empty window flashes up.
+    fn handle_request(&mut self, event_loop: &ActiveEventLoop, request: Request) {
+        if request == Request::Quit {
+            event_loop.exit();
+            return;
+        }
+        match self.popup_parts() {
+            Some((managed, control)) if managed.egui.is_painted() => {
+                let window = managed.egui.window();
+                match request {
+                    Request::Show => control.show(window),
+                    Request::Toggle => control.toggle(window),
+                    Request::Quit => {}
+                }
+            }
+            _ => self.pending = Some(request),
+        }
+    }
+
+    /// Hides the popup and resets it, so it is painted without stale content while
+    /// hidden. Without a resident process the application exits instead.
+    fn hide_popup(&mut self, event_loop: &ActiveEventLoop) {
+        if !platform::RESIDENT {
+            event_loop.exit();
+            return;
+        }
+        self.hide_at = None;
+        if let Some((managed, control)) = self.popup_parts() {
+            control.hide(managed.egui.window());
+        }
+        self.popup.reset();
+        self.request_popup_redraw();
+    }
+
     /// Hook for raw keyboard events before egui sees them. Milestone 5 routes them
     /// to the shortcut editor while it records; returning `true` keeps the event
     /// from egui.
@@ -96,16 +204,25 @@ impl App {
                         return;
                     }
                 };
-                if first {
-                    // Shown only after the first frame, so no empty window flashes up.
-                    platform::show_popup(managed.egui.window());
+                if first && let Some(request) = self.pending.take() {
+                    self.handle_request(event_loop, request);
                 }
-                if action == PopupAction::Close {
-                    // Milestone 4 hides the popup instead of exiting.
-                    platform::hide_popup(managed.egui.window());
-                    event_loop.exit();
+                if action == PopupAction::Hide {
+                    self.hide_popup(event_loop);
                 }
             }
+        }
+    }
+
+    /// Hides the popup if the focus loss is confirmed: the popup is still visible
+    /// and another window really is in the foreground.
+    fn hide_after_focus_loss(&mut self, event_loop: &ActiveEventLoop) {
+        let lost = self.popup_parts().is_some_and(|(managed, control)| {
+            let window = managed.egui.window();
+            control.is_visible(window) && !control.is_foreground(window)
+        });
+        if lost {
+            self.hide_popup(event_loop);
         }
     }
 }
@@ -115,9 +232,8 @@ impl ApplicationHandler<UserEvent> for App {
         if self.popup_window.is_some() {
             return;
         }
-        match self.create_window(event_loop, WindowKind::Popup) {
-            Ok(id) => self.popup_window = Some(id),
-            Err(error) => self.fail(event_loop, error),
+        if let Err(error) = self.create_popup(event_loop) {
+            self.fail(event_loop, error);
         }
     }
 
@@ -125,14 +241,30 @@ impl ApplicationHandler<UserEvent> for App {
         if !self.windows.contains_key(&id) {
             return;
         }
+        let is_popup = self.popup_window == Some(id);
         match &event {
             WindowEvent::CloseRequested => {
-                event_loop.exit();
+                // For example Alt+F4 on the popup.
+                if is_popup {
+                    self.hide_popup(event_loop);
+                }
                 return;
             }
             WindowEvent::RedrawRequested => {
                 self.redraw(event_loop, id);
                 return;
+            }
+            WindowEvent::Focused(true) if is_popup => {
+                self.hide_at = None;
+                self.popup.focus_search();
+            }
+            WindowEvent::Focused(false) if is_popup && self.settings.hide_on_focus_loss => {
+                self.hide_at = Instant::now().checked_add(FOCUS_LOSS_DELAY);
+            }
+            WindowEvent::Resized(_) if is_popup => {
+                if let Some((managed, control)) = self.popup_parts() {
+                    control.resized(managed.egui.window());
+                }
             }
             // Raw keyboard events go to the shortcut editor first (milestone 5).
             WindowEvent::KeyboardInput {
@@ -147,22 +279,38 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Repaint { window, delay } => {
                 if let Some(managed) = self.windows.get_mut(&window) {
                     managed.egui.schedule_repaint(delay);
                 }
             }
+            UserEvent::Activate { context } => {
+                self.hide_at = None;
+                self.popup.activate(context.as_deref());
+                self.request_popup_redraw();
+            }
+            UserEvent::Hidden => {
+                self.hide_at = None;
+                self.popup.reset();
+                self.request_popup_redraw();
+            }
+            UserEvent::Request(request) => self.handle_request(event_loop, request),
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        if self.hide_at.is_some_and(|at| now >= at) {
+            self.hide_at = None;
+            self.hide_after_focus_loss(event_loop);
+        }
         let next = self
             .windows
             .values_mut()
             .filter_map(|managed| managed.egui.poll_repaint(now))
+            .chain(self.hide_at)
             .min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

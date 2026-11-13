@@ -103,6 +103,18 @@ impl Environment {
         self.effective_os(entry_os)
             .is_none_or(|effective| effective == os)
     }
+
+    /// Whether the `detect` section names `application` (case-insensitive): a process
+    /// image name in `detect.windows` on Windows, a window resource class in
+    /// `detect.kde` on Linux.
+    pub fn detects(&self, os: Os, application: &str) -> bool {
+        let names = match os {
+            Os::Windows => &self.detect.windows,
+            Os::Linux => &self.detect.kde,
+        };
+        let application = application.to_lowercase();
+        names.iter().any(|name| name.to_lowercase() == application)
+    }
 }
 
 impl Shortcut {
@@ -170,6 +182,21 @@ mod tests {
         let env = environment(Some(Os::Linux));
         assert!(!command.applies_to(&env, Os::Windows));
         assert!(command.applies_to(&env, Os::Linux));
+    }
+
+    #[test]
+    fn detects_application_per_os_case_insensitively() {
+        let env = Environment {
+            detect: Detect {
+                windows: vec!["Code.exe".to_string()],
+                kde: vec!["code".to_string()],
+            },
+            ..environment(None)
+        };
+        assert!(env.detects(Os::Windows, "code.EXE"));
+        assert!(!env.detects(Os::Windows, "code"));
+        assert!(env.detects(Os::Linux, "Code"));
+        assert!(!env.detects(Os::Linux, "firefox"));
     }
 
     #[test]
