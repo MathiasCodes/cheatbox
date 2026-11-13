@@ -65,6 +65,8 @@ pub struct Popup {
     selected: usize,
     focus_search: bool,
     scroll_to_selected: bool,
+    /// A row was double-clicked; its entry is used after the frame.
+    use_selected: bool,
     /// Created on first use and kept for the lifetime of the process.
     clipboard: Option<arboard::Clipboard>,
 }
@@ -88,6 +90,7 @@ impl Popup {
             selected: 0,
             focus_search: true,
             scroll_to_selected: false,
+            use_selected: false,
             clipboard: None,
         };
         popup.fixed_errors = config_error
@@ -382,6 +385,12 @@ impl Popup {
             StrokeKind::Inside,
         );
         self.scroll_to_selected = false;
+        if std::mem::take(&mut self.use_selected) {
+            match self.copy_selected() {
+                Ok(()) => return PopupAction::Hide,
+                Err(error) => self.action_error = Some(error),
+            }
+        }
         PopupAction::None
     }
 
@@ -422,7 +431,8 @@ impl Popup {
         }
     }
 
-    /// The row of `shown[index]`; clicking selects it.
+    /// The row of `shown[index]`; clicking selects it, double-clicking uses it
+    /// like `Enter`.
     fn row(&mut self, ui: &mut Ui, index: usize, with_location: bool) {
         let selected = index == self.selected;
         let entry = self.shown[index];
@@ -438,6 +448,10 @@ impl Popup {
         if response.clicked() {
             self.selected = index;
             self.focus_search = true;
+        }
+        if response.double_clicked() {
+            self.selected = index;
+            self.use_selected = true;
         }
         if selected && self.scroll_to_selected {
             response.scroll_to_me(None);

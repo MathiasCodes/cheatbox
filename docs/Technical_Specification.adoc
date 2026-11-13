@@ -84,6 +84,7 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 |`Enter`
 |Copy the selected command (or the keys of the selected shortcut, as displayed) to the clipboard and close the popup.
 If copying fails, the popup stays open and shows the error.
+A double click on a row does the same.
 
 |`Ctrl+E`
 |Open the selected entry in the edit window.
@@ -111,6 +112,7 @@ The environment is that of the context chip, else that of the selected entry; th
 * Spacing, fonts and colours follow the link:ui-styleguide.adoc[UI style guide].
   Both windows follow the system's light or dark mode; if the system does not report it, they are light.
 * A row under the mouse pointer is highlighted.
+* Labels cannot be selected, so the text cursor appears over text fields only.
 * Both windows show the application icon, a key cap with a question mark; on Windows the executable has the same icon.
 
 === Edit window
@@ -144,6 +146,7 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
   `↑` and `↓` move through the suggestions, `Enter` or `Tab` takes one, `Esc` closes the list; free text is accepted.
 * Keywords are entered comma-separated.
 * Buttons: Duplicate and Delete on the left, Save (also `Ctrl+S`) and Close (also `Esc`) on the right.
+  Their tooltips name the shortcuts; for a new entry, Duplicate and Delete are disabled and their tooltips say why, as does the type.
   `Esc` closes an open confirmation or list of suggestions first, and is recorded while the shortcut editor records.
   Duplicate turns the window into a new, unsaved entry with the current values and " (copy)" appended to the name; the original entry stays unchanged.
 * Before saving, the environment, the name and the keys or the command are required, and the keys must be valid.

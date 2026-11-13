@@ -139,6 +139,10 @@ fn apply_to(style: &mut Style, palette: &Palette, base: Visuals) {
     spacing.window_margin = Margin::same(XL as i8);
     spacing.menu_margin = Margin::same(S as i8);
 
+    // The text cursor only over text fields; over remote desktop connections
+    // the inverted Windows text cursor is sometimes not shown at all.
+    style.interaction.selectable_labels = false;
+
     style.visuals = visuals(palette, base);
 }
 
@@ -192,6 +196,7 @@ mod tests {
             assert_eq!(style.visuals.text_color(), palette.text);
             assert_eq!(style.visuals.weak_text_color(), palette.text_muted);
             assert_eq!(style.spacing.interact_size.y, CONTROL_HEIGHT);
+            assert!(!style.interaction.selectable_labels);
             assert_eq!(style.text_styles[&TextStyle::Body].size, BODY_SIZE);
             assert!(style.text_styles.contains_key(&group()));
         }

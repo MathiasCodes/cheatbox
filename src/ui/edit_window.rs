@@ -24,6 +24,7 @@ const TITLE_NEW: &str = "Cheatbox – New entry";
 const SIZE: LogicalSize<f64> = LogicalSize::new(600.0, 700.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 360.0);
 const REQUIRED: &str = "Required";
+const TYPE_FIXED: &str = "The type of an existing entry cannot be changed";
 
 /// What to open in the edit window.
 pub struct EditRequest {
@@ -334,22 +335,29 @@ impl EditWindow {
             if ui
                 .add_enabled(existing, Button::new("Duplicate"))
                 .on_hover_text("Continue with a new entry with the same values")
+                .on_disabled_hover_text("Only an existing entry can be duplicated")
                 .clicked()
             {
                 self.duplicate();
             }
             if ui
                 .add_enabled(existing, widgets::danger_button(ui, "Delete"))
+                .on_disabled_hover_text("Only an existing entry can be deleted")
                 .clicked()
             {
                 self.confirm = Some(Confirm::Delete);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Close").clicked() && self.request_close() {
+                let close = ui.button("Close").on_hover_text("Close the window (Esc)");
+                if close.clicked() && self.request_close() {
                     *action = EditAction::Close;
                 }
                 let save = widgets::primary_button(ui, "Save");
-                if ui.add(save).on_hover_text("Ctrl+S").clicked() {
+                if ui
+                    .add(save)
+                    .on_hover_text("Save the entry (Ctrl+S)")
+                    .clicked()
+                {
                     *action = self.save();
                 }
             });
@@ -395,8 +403,13 @@ impl EditWindow {
         widgets::form_field(ui, "Type", None, None, |ui, _| {
             ui.add_enabled_ui(!existing, |ui| {
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.form.kind, EntryKind::Shortcut, "Shortcut");
-                    ui.radio_value(&mut self.form.kind, EntryKind::Command, "Command");
+                    for (kind, label) in [
+                        (EntryKind::Shortcut, "Shortcut"),
+                        (EntryKind::Command, "Command"),
+                    ] {
+                        ui.radio_value(&mut self.form.kind, kind, label)
+                            .on_disabled_hover_text(TYPE_FIXED);
+                    }
                 });
             });
         });
