@@ -10,8 +10,8 @@ Cheatbox is the reference implementation; the rules are written so that they app
 
 The style guide does not prescribe the language of the user interface; examples are in English.
 
-This version covers design tokens, the theme and widgets.
-Window types, interaction, feedback, platform integration and code patterns are to be added.
+This version covers design tokens, the theme, widgets and window types.
+Interaction, feedback, platform integration and code patterns are to be added.
 
 == Principles
 
@@ -413,3 +413,61 @@ A modal dialog that asks before a destructive action.
 * The content is at most `DIALOG_MAX_WIDTH` wide, with an inner margin of `XL` × `L`; egui's default margin for modals is that of menus.
 * Buttons, right-aligned: the confirming danger button, then "Cancel".
 * `Esc`, `Enter` and a click outside the dialog cancel it; only a click on the danger button, or `Space` while it has the focus, confirms.
+
+[[window-types]]
+== Window types
+
+An application uses the following kinds of operating system windows; dialogs are drawn inside a window.
+
+=== Main window
+
+The window of an application that the user starts and works in, such as the Serilog Editor.
+
+* Decorated and resizable, with a minimum size.
+* Built from egui panels:
+** a top bar with input fields on the left and actions right-aligned;
+** optionally a list on the left, resizable by dragging, with a minimum width;
+** the content in the centre, with an empty state while nothing is selected;
+** optionally a status line at the bottom.
+* Panels are separated by egui's separator lines; their inner margin is `XL` horizontally and `M` vertically.
+* Closing the main window ends the application.
+
+=== Launcher popup
+
+A window that appears on a global hotkey to do one thing quickly, such as Cheatbox's popup.
+
+* Borderless, always on top, without a task bar entry, with a fixed size.
+* A one-pixel outline in `border` and an inner margin of `M`.
+* Centred on the active screen, or where the platform requires; on KDE under the mouse pointer.
+* Closes on `Esc`, after its action and when it loses the focus.
+* The application keeps running in the background, so that the popup appears without start-up delay.
+
+=== Secondary window
+
+A regular window for a task opened from another window, such as Cheatbox's edit window.
+
+* Decorated and resizable, with a minimum size.
+* Opens centred on the window it was opened from; on Wayland the window manager places it.
+* At most one per task; it is created when needed and destroyed when closed.
+* A button bar at the bottom, following the <<widgets,widget rules>>.
+* `Esc` closes it like its close button; with unsaved changes, both and the title bar's close button ask first.
+* Closing it does not end the application.
+
+=== Dialogs
+
+Dialogs are egui modals inside a window, not operating system windows.
+
+* Confirmation dialog: see <<widgets,widgets>>.
+* Message dialog: the message and an "OK" button; `Enter` and `Esc` close it.
+
+=== Rules for all windows
+
+* The title is `Application – Context`, with an en dash, for example "Cheatbox – Edit".
+  A window without a context, such as a main window, shows the application name only.
+  The title of a main window adds the version, for example "Serilog Editor 2.0.0", so that it can be read off quickly on a customer's machine.
+* Every window with a task bar entry shows the application icon in its title bar and in the task bar.
+* A window becomes visible only after its first frame has been painted, so that it does not flash white.
+* At its default size, a window shows its content without scrolling.
+  Sizes and minimum sizes are named constants in logical pixels.
+* The title bar follows the system's light or dark mode; egui leaves it to the operating system.
+* On Linux, every kind of window has its own Wayland app id, so that window rules can tell them apart.
