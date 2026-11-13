@@ -22,6 +22,17 @@ pub use instance::{InstanceGuard, acquire_instance, forward, start_request_serve
 /// Whether the process stays resident with the popup hidden.
 pub const RESIDENT: bool = true;
 
+/// Gives a window of this process the keyboard focus. winit's `focus_window` is
+/// followed by `SetForegroundWindow`, as for the popup, so a newly shown window is
+/// activated even if winit decides it already is.
+pub fn focus_window(window: &Window) {
+    window.focus_window();
+    if let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|handle| handle.as_raw())
+    {
+        win32::set_foreground(handle.hwnd.get());
+    }
+}
+
 /// Makes `--help` and error output visible when started from a console.
 pub fn attach_console() {
     win32::attach_parent_console();

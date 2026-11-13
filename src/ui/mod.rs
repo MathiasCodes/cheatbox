@@ -2,9 +2,11 @@
 
 mod app;
 mod display;
+mod edit_window;
 mod egui_window;
 mod gl_window;
 mod popup;
+mod shortcut_editor;
 
 use cheatbox::core::{Config, LoadError};
 use winit::event_loop::EventLoop;

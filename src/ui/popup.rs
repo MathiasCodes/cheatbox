@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use cheatbox::core::{Config, Environment, KeySpec, LoadError, Os, Query, Searcher, load_dir};
+use cheatbox::core::{
+    Config, EntryKind, Environment, KeySpec, LoadError, Os, Query, Searcher, load_dir,
+};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Color32, Frame, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea, Sense,
@@ -16,6 +18,7 @@ use super::display::{
     EntryList, EntryRef, KeyToken, Segment, copy_text, entry_location, entry_name, error_line,
     group_entries, key_tokens, move_selection, search_entries, split_placeholders,
 };
+use super::edit_window::EditRequest;
 
 /// Wayland app id; KWin reports it as the window's resource class.
 #[cfg(target_os = "linux")]
@@ -33,10 +36,11 @@ const PAGE_ROWS: isize = 10;
 const ERROR_AREA_HEIGHT: f32 = 72.0;
 
 /// What the application should do after a frame of the popup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupAction {
     None,
     Hide,
+    /// Open the edit window.
+    Edit(Box<EditRequest>),
 }
 
 /// State of the popup.
@@ -175,6 +179,46 @@ impl Popup {
         self.selected = move_selection(self.selected, 0, self.shown.len());
     }
 
+    /// The selected entry: environment index, kind and index in its list.
+    fn selected_entry(&self) -> Option<(usize, EntryKind, usize)> {
+        match *self.shown.get(self.selected)? {
+            EntryRef::Shortcut { environment, index } => {
+                Some((environment, EntryKind::Shortcut, index))
+            }
+            EntryRef::Command { environment, index } => {
+                Some((environment, EntryKind::Command, index))
+            }
+        }
+    }
+
+    /// Request to edit the selected entry.
+    fn edit_request(&self) -> Option<EditRequest> {
+        let entry = self.selected_entry()?;
+        Some(EditRequest {
+            data_dir: self.data_dir.clone(),
+            environments: self.environments.clone(),
+            entry: Some(entry),
+            environment: Some(entry.0),
+            kind: entry.1,
+        })
+    }
+
+    /// Request for a new entry in the current context: the environment of the
+    /// context chip, else that of the selected entry; the kind of the selected
+    /// entry, else a shortcut.
+    fn new_entry_request(&self) -> EditRequest {
+        let selected = self.selected_entry();
+        EditRequest {
+            data_dir: self.data_dir.clone(),
+            environments: self.environments.clone(),
+            entry: None,
+            environment: self
+                .context
+                .or(selected.map(|(environment, _, _)| environment)),
+            kind: selected.map_or(EntryKind::Shortcut, |(_, kind, _)| kind),
+        }
+    }
+
     /// Copies the selected entry to the clipboard.
     fn copy_selected(&mut self) -> Result<(), String> {
         let Some(&entry) = self.shown.get(self.selected) else {
@@ -237,6 +281,21 @@ impl Popup {
         });
         if escape {
             return PopupAction::Hide;
+        }
+        let (edit, new) = ui.input_mut(|input| {
+            (
+                input.consume_key(Modifiers::COMMAND, Key::E),
+                input.consume_key(Modifiers::COMMAND, Key::N),
+            )
+        });
+        if new {
+            return PopupAction::Edit(Box::new(self.new_entry_request()));
+        }
+        if edit {
+            match self.edit_request() {
+                Some(request) => return PopupAction::Edit(Box::new(request)),
+                None => self.action_error = Some("nothing selected".to_string()),
+            }
         }
         if enter {
             match self.copy_selected() {
@@ -449,13 +508,19 @@ fn column(ui: &mut Ui, width: f32, height: f32, add_contents: impl FnOnce(&mut U
 
 /// Keys as key caps with plain-text separators; unparsable keys as plain text.
 fn key_caps(ui: &mut Ui, keys: &str, os: Os) {
-    let Ok(spec) = KeySpec::parse(keys) else {
-        ui.add(Label::new(RichText::new(keys).monospace()).truncate());
-        return;
-    };
+    match KeySpec::parse(keys) {
+        Ok(spec) => key_spec_caps(ui, &spec, os),
+        Err(_) => {
+            ui.add(Label::new(RichText::new(keys).monospace()).truncate());
+        }
+    }
+}
+
+/// Parsed keys as key caps with plain-text separators.
+pub(super) fn key_spec_caps(ui: &mut Ui, spec: &KeySpec, os: Os) {
     ui.spacing_mut().item_spacing.x = 0.0;
     let visuals = ui.visuals().clone();
-    for token in key_tokens(&spec, os) {
+    for token in key_tokens(spec, os) {
         match token {
             KeyToken::Cap(label) => {
                 Frame::new()

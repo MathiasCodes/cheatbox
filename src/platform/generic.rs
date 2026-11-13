@@ -85,3 +85,8 @@ impl PopupControl {
     /// The window manager places the window.
     pub fn resized(&self, _window: &Window) {}
 }
+
+/// Gives a window of this process the keyboard focus.
+pub fn focus_window(window: &Window) {
+    window.focus_window();
+}

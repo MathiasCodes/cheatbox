@@ -1,0 +1,341 @@
+//! The shortcut editor: records raw key events as key caps while it has the
+//! focus, with text editing in the key notation as a fallback.
+
+mod adapter;
+mod recorder;
+
+use cheatbox::core::{KeySpec, Os, normalise_keys};
+use egui::{
+    Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, TextEdit, TextStyle, Ui, vec2,
+};
+use winit::event::{KeyEvent, Modifiers};
+
+use super::popup::key_spec_caps;
+use recorder::Recorder;
+
+/// Id of the capture control; fixed, so the focus survives layout changes.
+const CAPTURE_ID: &str = "shortcut_editor_capture";
+const TEXT_ID: &str = "shortcut_editor_text";
+
+/// State of the shortcut editor.
+pub struct ShortcutEditor {
+    recorder: Recorder,
+    /// The capture control has the keyboard focus.
+    focused: bool,
+    /// Recording stopped since the last call of [`ShortcutEditor::take_stopped`].
+    stopped: bool,
+    /// Editing as text instead of recording.
+    text_mode: bool,
+    text: String,
+    text_error: Option<String>,
+    request_focus: bool,
+    /// Last modifier state of the window.
+    modifiers: Modifiers,
+}
+
+impl ShortcutEditor {
+    /// An editor for `keys`; keys that cannot be parsed are shown as text.
+    pub fn new(keys: &str) -> Self {
+        let mut editor = ShortcutEditor {
+            recorder: Recorder::default(),
+            focused: false,
+            stopped: false,
+            text_mode: false,
+            text: String::new(),
+            text_error: None,
+            request_focus: false,
+            modifiers: Modifiers::default(),
+        };
+        if !keys.trim().is_empty() {
+            match KeySpec::parse(keys) {
+                Ok(spec) => editor.recorder = Recorder::new(Some(spec)),
+                Err(_) => {
+                    editor.text_mode = true;
+                    editor.text = keys.to_string();
+                    editor.validate_text();
+                }
+            }
+        }
+        editor
+    }
+
+    /// Whether raw key events should go to [`ShortcutEditor::handle_key`]
+    /// instead of egui.
+    pub fn is_recording(&self) -> bool {
+        self.focused && !self.text_mode
+    }
+
+    /// Records a raw key event; returns `true` if the value changed.
+    pub fn handle_key(&mut self, event: &KeyEvent, synthetic: bool) -> bool {
+        self.recorder
+            .handle(&adapter::raw_key_event(event, synthetic))
+    }
+
+    /// Takes the modifier state of the window; needed while recording and after.
+    pub fn set_modifiers(&mut self, modifiers: &Modifiers) {
+        self.modifiers = *modifiers;
+        self.recorder
+            .set_modifiers(adapter::modifier_state(modifiers));
+    }
+
+    /// The current modifier state if recording has stopped since the last call,
+    /// so egui can be brought up to date with the modifiers it did not see.
+    pub fn take_stopped(&mut self) -> Option<Modifiers> {
+        std::mem::take(&mut self.stopped).then_some(self.modifiers)
+    }
+
+    /// The keys in canonical notation, or an error message.
+    pub fn keys(&self) -> Result<String, String> {
+        if self.text_mode {
+            normalise_keys(&self.text).map_err(|error| format!("Keys: {error}"))
+        } else {
+            self.recorder
+                .value()
+                .map(ToString::to_string)
+                .ok_or_else(|| "Keys: keys must not be empty".to_string())
+        }
+    }
+
+    /// The value as compared for unsaved changes.
+    pub fn snapshot(&self) -> String {
+        if self.text_mode {
+            normalise_keys(&self.text).unwrap_or_else(|_| self.text.trim().to_string())
+        } else {
+            self.recorder
+                .value()
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, os: Os) {
+        if self.text_mode {
+            self.text_ui(ui);
+        } else {
+            self.capture_ui(ui, os);
+        }
+        ui.horizontal(|ui| {
+            if self.text_mode {
+                if ui
+                    .button("Record keys")
+                    .on_hover_text("Record the keys by pressing them")
+                    .clicked()
+                {
+                    self.leave_text_mode();
+                }
+            } else {
+                if ui
+                    .button("Add alternative")
+                    .on_hover_text("The next combination is added as an alternative (/)")
+                    .clicked()
+                {
+                    self.recorder.arm_alternative();
+                    self.request_focus = true;
+                }
+                if ui.button("Clear").clicked() {
+                    self.recorder.clear();
+                    self.request_focus = true;
+                }
+                if ui
+                    .button("Edit as text")
+                    .on_hover_text(
+                        "For combinations the operating system does not pass on, \
+                         for example Win + Ctrl + →",
+                    )
+                    .clicked()
+                {
+                    self.enter_text_mode();
+                }
+            }
+        });
+        if self.request_focus {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The capture control: key caps in a frame that takes the focus on click.
+    fn capture_ui(&mut self, ui: &mut Ui, os: Os) {
+        let recording = self.is_recording();
+        let visuals = ui.visuals().clone();
+        let stroke = if recording {
+            Stroke::new(1.5, visuals.error_fg_color)
+        } else {
+            visuals.widgets.inactive.bg_stroke
+        };
+        let frame = Frame::new()
+            .fill(visuals.extreme_bg_color)
+            .stroke(stroke)
+            .corner_radius(4)
+            .inner_margin(Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.set_min_height(ui.spacing().interact_size.y);
+                    match self.recorder.value() {
+                        Some(spec) => key_spec_caps(ui, spec, os),
+                        None => {
+                            let hint = if recording {
+                                "Press keys"
+                            } else {
+                                "Click to record keys"
+                            };
+                            ui.label(RichText::new(hint).weak());
+                        }
+                    }
+                    if recording {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("Recording")
+                                    .small()
+                                    .color(visuals.error_fg_color),
+                            );
+                            ui.add_space(4.0);
+                            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                            ui.painter()
+                                .circle_filled(dot.center(), 4.0, visuals.error_fg_color);
+                        });
+                    }
+                });
+            });
+
+        let response = ui.interact(frame.response.rect, Id::unique(CAPTURE_ID), Sense::click());
+        if response.clicked() || std::mem::take(&mut self.request_focus) {
+            response.request_focus();
+        } else if response.clicked_elsewhere() && response.has_focus() {
+            response.surrender_focus();
+        }
+        let focused = response.has_focus();
+        if focused != self.focused {
+            self.focused = focused;
+            self.recorder.reset_input();
+            if !focused {
+                self.stopped = true;
+            }
+            ui.ctx().request_repaint();
+        }
+
+        let hint = if !recording {
+            None
+        } else if self.recorder.is_alternative_armed() {
+            Some("The next combination is added as an alternative.")
+        } else {
+            Some("Combinations within 2 s form a sequence; click elsewhere to stop.")
+        };
+        if let Some(hint) = hint {
+            ui.label(RichText::new(hint).small().weak());
+        }
+    }
+
+    /// The text field with inline validation.
+    fn text_ui(&mut self, ui: &mut Ui) {
+        let response = ui.add(
+            TextEdit::singleline(&mut self.text)
+                .id(Id::unique(TEXT_ID))
+                .font(TextStyle::Monospace)
+                .hint_text("Ctrl + K, Ctrl + C / F1")
+                .desired_width(f32::INFINITY),
+        );
+        if std::mem::take(&mut self.request_focus) {
+            response.request_focus();
+        }
+        if response.changed() {
+            self.validate_text();
+        }
+        if let Some(error) = &self.text_error {
+            ui.label(
+                RichText::new(error)
+                    .small()
+                    .color(ui.visuals().error_fg_color),
+            );
+        }
+    }
+
+    fn validate_text(&mut self) {
+        self.text_error = if self.text.trim().is_empty() {
+            None
+        } else {
+            KeySpec::parse(&self.text)
+                .err()
+                .map(|error| format!("Invalid keys: {error}"))
+        };
+    }
+
+    fn enter_text_mode(&mut self) {
+        self.text = self.snapshot();
+        self.text_error = None;
+        self.text_mode = true;
+        self.focused = false;
+        self.request_focus = true;
+    }
+
+    /// Back to recording; stays in text mode while the text is invalid.
+    fn leave_text_mode(&mut self) {
+        let value = if self.text.trim().is_empty() {
+            None
+        } else {
+            match KeySpec::parse(&self.text) {
+                Ok(spec) => Some(spec),
+                Err(error) => {
+                    self.text_error = Some(format!("Invalid keys: {error}"));
+                    return;
+                }
+            }
+        };
+        self.recorder.set_value(value);
+        self.text_mode = false;
+        self.text_error = None;
+        self.request_focus = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_initial_keys() {
+        let editor = ShortcutEditor::new("ctrl+k, ctrl+c");
+        assert_eq!(editor.keys(), Ok("Ctrl + K, Ctrl + C".to_string()));
+        assert_eq!(editor.snapshot(), "Ctrl + K, Ctrl + C");
+        assert!(!editor.is_recording());
+    }
+
+    #[test]
+    fn empty_keys_are_an_error() {
+        let editor = ShortcutEditor::new("");
+        assert!(editor.keys().is_err());
+        assert_eq!(editor.snapshot(), "");
+    }
+
+    #[test]
+    fn invalid_initial_keys_open_as_text() {
+        let editor = ShortcutEditor::new("Foo + A");
+        assert!(editor.text_mode);
+        assert!(editor.text_error.is_some());
+        assert!(editor.keys().is_err());
+    }
+
+    #[test]
+    fn text_mode_round_trip() {
+        let mut editor = ShortcutEditor::new("J");
+        editor.enter_text_mode();
+        assert_eq!(editor.text, "J");
+        editor.text = "super + ctrl + right".to_string();
+        editor.validate_text();
+        assert_eq!(editor.text_error, None);
+        assert_eq!(editor.keys(), Ok("Ctrl + Super + →".to_string()));
+        editor.leave_text_mode();
+        assert!(!editor.text_mode);
+        assert_eq!(editor.keys(), Ok("Ctrl + Super + →".to_string()));
+    }
+
+    #[test]
+    fn invalid_text_stays_in_text_mode() {
+        let mut editor = ShortcutEditor::new("J");
+        editor.enter_text_mode();
+        editor.text = "Ctrl + ".to_string();
+        editor.leave_text_mode();
+        assert!(editor.text_mode);
+        assert!(editor.text_error.is_some());
+    }
+}

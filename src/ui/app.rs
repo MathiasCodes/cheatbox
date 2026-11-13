@@ -5,10 +5,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-use winit::event::{KeyEvent, WindowEvent};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
+use super::edit_window::{EditAction, EditRequest, EditWindow};
 use super::egui_window::EguiWindow;
 use super::popup::{Popup, PopupAction};
 use crate::platform::{self, PlatformEvent, PopupControl, Request};
@@ -31,10 +32,11 @@ pub enum UserEvent {
     Request(Request),
 }
 
-/// What a window shows; milestone 5 adds the edit window.
+/// What a window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowKind {
     Popup,
+    Edit,
 }
 
 struct ManagedWindow {
@@ -57,7 +59,14 @@ pub struct App {
     windows: HashMap<WindowId, ManagedWindow>,
     popup: Popup,
     popup_window: Option<WindowId>,
+    /// Whether the popup is shown, as far as the application knows.
+    popup_visible: bool,
     control: Option<PopupControl>,
+    /// The edit window, created on demand; at most one exists.
+    edit: Option<EditWindow>,
+    edit_window: Option<WindowId>,
+    /// Title the edit window currently has.
+    edit_title: &'static str,
     /// A request to show or toggle the popup that arrived before its first frame.
     pending: Option<Request>,
     /// When the popup hides after losing the focus.
@@ -75,7 +84,11 @@ impl App {
             windows: HashMap::new(),
             popup,
             popup_window: None,
+            popup_visible: false,
             control: None,
+            edit: None,
+            edit_window: None,
+            edit_title: "",
             pending,
             hide_at: None,
             error: None,
@@ -97,8 +110,9 @@ impl App {
         event_loop: &ActiveEventLoop,
         kind: WindowKind,
     ) -> Result<WindowId, String> {
-        let attributes = match kind {
-            WindowKind::Popup => Popup::window_attributes(event_loop),
+        let attributes = match (kind, &self.edit) {
+            (WindowKind::Edit, Some(edit)) => edit.window_attributes(),
+            _ => Popup::window_attributes(event_loop),
         };
         let egui = EguiWindow::new(event_loop, attributes, self.proxy.clone())?;
         let id = egui.id();
@@ -168,9 +182,11 @@ impl App {
     }
 
     /// Hides the popup and resets it, so it is painted without stale content while
-    /// hidden. Without a resident process the application exits instead.
+    /// hidden. Without a resident process the application exits instead, unless the
+    /// edit window is open.
     fn hide_popup(&mut self, event_loop: &ActiveEventLoop) {
-        if !platform::RESIDENT {
+        self.popup_visible = false;
+        if !platform::RESIDENT && self.edit_window.is_none() {
             event_loop.exit();
             return;
         }
@@ -182,11 +198,26 @@ impl App {
         self.request_popup_redraw();
     }
 
-    /// Hook for raw keyboard events before egui sees them. Milestone 5 routes them
-    /// to the shortcut editor while it records; returning `true` keeps the event
-    /// from egui.
-    fn route_raw_key(&mut self, _window: WindowId, _event: &KeyEvent, _is_synthetic: bool) -> bool {
-        false
+    /// Hook for raw keyboard events before egui sees them: while the shortcut
+    /// editor records, they go to it. Returns `true` to keep the event from egui;
+    /// release events are passed on, so egui's key state stays consistent (egui
+    /// creates no text input from them).
+    fn route_raw_key(&mut self, window: WindowId, event: &KeyEvent, is_synthetic: bool) -> bool {
+        if self.edit_window != Some(window) {
+            return false;
+        }
+        let Some(edit) = self.edit.as_mut() else {
+            return false;
+        };
+        if !edit.is_recording() {
+            return false;
+        }
+        if edit.handle_key(event, is_synthetic)
+            && let Some(managed) = self.windows.get(&window)
+        {
+            managed.egui.window().request_redraw();
+        }
+        event.state == ElementState::Pressed
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
@@ -207,10 +238,86 @@ impl App {
                 if first && let Some(request) = self.pending.take() {
                     self.handle_request(event_loop, request);
                 }
-                if action == PopupAction::Hide {
-                    self.hide_popup(event_loop);
+                match action {
+                    PopupAction::None => {}
+                    PopupAction::Hide => self.hide_popup(event_loop),
+                    PopupAction::Edit(request) => self.open_edit(event_loop, *request),
                 }
             }
+            WindowKind::Edit => self.redraw_edit(event_loop, id),
+        }
+    }
+
+    /// Opens `request` in the edit window, creating the window if needed. A new
+    /// window is shown after its first frame; the popup is hidden once the edit
+    /// window is shown, so the focus moves directly from one to the other.
+    fn open_edit(&mut self, event_loop: &ActiveEventLoop, request: EditRequest) {
+        if let (Some(edit), Some(id)) = (self.edit.as_mut(), self.edit_window) {
+            // With unsaved changes, the edit window asks before opening.
+            edit.open(request);
+            if let Some(managed) = self.windows.get(&id) {
+                show_window(managed.egui.window());
+                managed.egui.window().request_redraw();
+            }
+            self.hide_popup(event_loop);
+            return;
+        }
+        let edit = EditWindow::new(request);
+        self.edit_title = edit.title();
+        self.edit = Some(edit);
+        match self.create_window(event_loop, WindowKind::Edit) {
+            Ok(id) => self.edit_window = Some(id),
+            Err(error) => {
+                self.edit = None;
+                self.popup
+                    .add_platform_error(format!("cannot open the edit window: {error}"));
+                self.request_popup_redraw();
+            }
+        }
+    }
+
+    fn redraw_edit(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+        let (Some(managed), Some(edit)) = (self.windows.get_mut(&id), self.edit.as_mut()) else {
+            return;
+        };
+        let mut action = EditAction::None;
+        let first = match managed.egui.paint(|ui| action = edit.ui(ui)) {
+            Ok(first) => first,
+            Err(error) => {
+                self.fail(event_loop, error);
+                return;
+            }
+        };
+        if let Some(modifiers) = edit.take_stopped_recording() {
+            managed
+                .egui
+                .on_window_event(&WindowEvent::ModifiersChanged(modifiers));
+        }
+        let window = managed.egui.window();
+        if edit.title() != self.edit_title {
+            self.edit_title = edit.title();
+            window.set_title(self.edit_title);
+        }
+        if first {
+            show_window(window);
+            self.hide_popup(event_loop);
+        }
+        if action == EditAction::Close {
+            self.close_edit(event_loop);
+        }
+    }
+
+    /// Destroys the edit window. Without a resident process the application exits
+    /// if the popup is hidden as well.
+    fn close_edit(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(id) = self.edit_window.take()
+            && let Some(mut managed) = self.windows.remove(&id)
+        {
+            managed.egui.destroy();
+        }
+        self.edit = None;
+        if !platform::RESIDENT && !self.popup_visible {
+            event_loop.exit();
         }
     }
 
@@ -242,13 +349,30 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         let is_popup = self.popup_window == Some(id);
+        let is_edit = self.edit_window == Some(id);
         match &event {
             WindowEvent::CloseRequested => {
                 // For example Alt+F4 on the popup.
                 if is_popup {
                     self.hide_popup(event_loop);
+                } else if is_edit {
+                    let close = self.edit.as_mut().is_none_or(EditWindow::request_close);
+                    if close {
+                        self.close_edit(event_loop);
+                    } else if let Some(managed) = self.windows.get(&id) {
+                        managed.egui.window().request_redraw();
+                    }
                 }
                 return;
+            }
+            WindowEvent::ModifiersChanged(modifiers) if is_edit => {
+                if let Some(edit) = self.edit.as_mut() {
+                    edit.set_modifiers(modifiers);
+                    // egui is brought up to date when recording stops.
+                    if edit.is_recording() {
+                        return;
+                    }
+                }
             }
             WindowEvent::RedrawRequested => {
                 self.redraw(event_loop, id);
@@ -266,7 +390,7 @@ impl ApplicationHandler<UserEvent> for App {
                     control.resized(managed.egui.window());
                 }
             }
-            // Raw keyboard events go to the shortcut editor first (milestone 5).
+            // Raw keyboard events go to the shortcut editor first.
             WindowEvent::KeyboardInput {
                 event: key_event,
                 is_synthetic,
@@ -288,11 +412,13 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Activate { context } => {
                 self.hide_at = None;
+                self.popup_visible = true;
                 self.popup.activate(context.as_deref());
                 self.request_popup_redraw();
             }
             UserEvent::Hidden => {
                 self.hide_at = None;
+                self.popup_visible = false;
                 self.popup.reset();
                 self.request_popup_redraw();
             }
@@ -320,4 +446,11 @@ impl ApplicationHandler<UserEvent> for App {
             managed.egui.destroy();
         }
     }
+}
+
+/// Shows a window, restores it if minimised and gives it the focus.
+fn show_window(window: &Window) {
+    window.set_visible(true);
+    window.set_minimized(false);
+    platform::focus_window(window);
 }

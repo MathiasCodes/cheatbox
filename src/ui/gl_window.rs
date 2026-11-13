@@ -18,10 +18,11 @@ use winit::window::{Window, WindowAttributes};
 
 /// A window together with its GL context; the context is current after creation.
 pub struct GlWindow {
-    pub window: Window,
+    // Dropped in declaration order: the GL objects before the window they belong to.
+    gl_surface: Surface<WindowSurface>,
     gl_context: PossiblyCurrentContext,
     gl_display: glutin::display::Display,
-    gl_surface: Surface<WindowSurface>,
+    pub window: Window,
 }
 
 impl GlWindow {

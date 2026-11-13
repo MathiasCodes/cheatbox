@@ -16,7 +16,7 @@ use self::windows as imp;
 use generic as imp;
 
 pub use imp::{
-    InstanceGuard, PopupControl, RESIDENT, acquire_instance, attach_console, forward,
+    InstanceGuard, PopupControl, RESIDENT, acquire_instance, attach_console, focus_window, forward,
     start_request_server,
 };
 

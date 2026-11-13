@@ -87,6 +87,7 @@ If copying fails, the popup stays open and shows the error.
 
 |`Ctrl+N`
 |Open the edit window with a new entry in the current context.
+The environment is that of the context chip, else that of the selected entry; the type is that of the selected entry, else shortcut.
 
 |`Backspace` (empty search)
 |Remove the context filter.
@@ -116,6 +117,27 @@ It is used to create, edit, duplicate and delete entries.
 
 Deleting an entry requires confirmation.
 Saving writes only the affected entry; see <<writing-files,writing data files>>.
+
+*Behaviour*:
+
+* The window is a regular, decorated and resizable window of about 560 × 520 logical pixels with its own egui context.
+  Its title is "Cheatbox – Edit" for an existing entry and "Cheatbox – New entry" for a new one.
+* It is created when it is first needed and destroyed when it is closed; at most one edit window exists.
+  Opening another entry while it has unsaved changes asks whether to discard them.
+* It is shown after its first frame has been painted and then gets the focus; on Windows `SetForegroundWindow` is called in addition to winit's `focus_window`.
+  The popup is hidden as soon as the edit window is shown, so the focus moves directly from one to the other.
+* The environment field accepts an existing environment (chosen from a list or typed, compared case-insensitively) or a new name; for a new name the window shows the file name it will be saved as.
+* The category field offers the categories of the chosen environment and accepts free text.
+* Keywords are entered comma-separated.
+* Buttons: Save (also `Ctrl+S`), Duplicate, Delete and Close.
+  Duplicate turns the window into a new, unsaved entry with the current values and " (copy)" appended to the name; the original entry stays unchanged.
+* Before saving, the environment, the name and the keys or the command are required, and the keys must be valid.
+  Validation errors, write errors and entries changed on disk are shown in the window.
+* After a successful save or delete the window closes; the popup shows the change the next time it opens.
+* Closing the window with unsaved changes, including with the window's close button, asks whether to discard them.
+* Closing the edit window never ends the application.
+  Without a resident process, the application exits when the edit window is closed and the popup is hidden.
+* On Linux the window has the Wayland app id `cheatbox-edit`, so window rules for the popup do not apply to it.
 
 [[shortcut-editor]]
 === Shortcut editor
@@ -154,6 +176,23 @@ The shortcut editor records raw winit keyboard events, not egui events; see <<de
   On Windows it is preceded by a synthetic left `Ctrl` key event, which the editor ignores; the modifier state does not report `Ctrl` while `AltGr` is held.
 * Key repeat and key release events are ignored; on Linux release events carry text as well.
 * Left and right modifier keys are distinguished by the key location, not by the modifier state.
+
+*Recording*:
+
+* Recording runs while the capture control has the focus; it starts with a click on the control and stops with a click elsewhere.
+  While recording, all keys including `Tab` and `Esc` are recorded, so the focus cannot be moved with the keyboard.
+* While recording, raw key press events and modifier changes of the edit window are not passed to egui; release events are, so egui's key state stays consistent.
+  When recording stops, egui receives the current modifier state.
+* The first combination replaces the value.
+  A combination pressed within two seconds after the previous one is appended to the sequence.
+* "Add alternative" makes the next combination start a new alternative; combinations within two seconds after it extend that alternative.
+* "Clear" empties the value; "Edit as text" switches to a text field validated as the <<key-notation,key notation>> with the error shown below it, and "Record keys" switches back if the text is valid.
+* `AltGr` is held from its press until its release.
+  While it is held, `Ctrl` and `Alt` from the modifier state are ignored, because Windows emulates `AltGr` with them.
+* The label of a dead key is its character in the key without modifiers (Windows).
+  If that is a raw keysym (Linux), the character of the logical dead key is used when neither `Shift` nor `AltGr` is held, otherwise the keysym table, so `Shift + ´` is recorded alike on both platforms.
+* Events synthesised by winit, for example for keys held when the window gets the focus, are ignored.
+* Recorded key names are canonical, see <<key-notation,key notation>>; other named keys keep winit's name, for example `PrintScreen`.
 
 == Architecture
 
@@ -439,9 +478,22 @@ Reading is lenient, and the canonical form is used whenever Cheatbox writes keys
 * An edit is applied to the current file content at the time of saving, not to the content loaded earlier.
 * Entries have no identifier; an entry is located by its list, position and original values.
   If the entry has changed on disk in the meantime, saving fails with a message.
-* A new entry is inserted after the last entry with the same category, or at the end of its list.
+  All fields are compared, as loaded.
+* Updating an entry sets only the fields whose value changed and removes optional fields that are empty; the formatting and trailing comment of a replaced value are kept.
+  Keys are written in the canonical form, so saving an unchanged entry rewrites keys that are not canonical.
+* New fields are inserted in the order `name`, `keys` or `command`, `category`, `description`, `os`, `keywords`, as written by the migration.
+* Strings are written as basic strings, as literal strings if they contain `\` or `"` but no `'`, and as multi-line basic strings if they contain a line break.
+* A new entry is inserted after the last entry with the same category, or at the end of its list; entries without category count as one category.
+  It is preceded by a blank line.
+  The first shortcut of a file goes before its commands; the first command goes to the end of the file.
+* Deleting an entry removes the comments directly above it as well, since they belong to its table header; a list that becomes empty is removed.
+* Moving an entry to another environment inserts it into the target file and then deletes it from the source file; the source entry is checked before inserting.
 * A new environment gets a new file named after the environment in lower case, with spaces replaced by hyphens and characters invalid in file names removed.
-* Files are written to a temporary file and then renamed, so a crash cannot leave a half-written file.
+  Saving fails if the file exists.
+  The file contains the `name` and the entry.
+* A file with CRLF line endings keeps them for new content.
+* Files are written to a temporary file in the same directory and then renamed, so a crash cannot leave a half-written file.
+  The temporary file does not end with `.toml`, so the loader ignores it if it is left behind.
 
 == Configuration
 
