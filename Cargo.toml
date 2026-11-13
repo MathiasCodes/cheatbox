@@ -1,26 +1,38 @@
 [package]
-name = "cheatbox-rust"
+name = "cheatbox"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+description = "Launcher popup for keyboard shortcuts and shell commands"
+publish = false
+
+[lib]
+name = "cheatbox"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cheatbox"
+path = "src/main.rs"
 
 [dependencies]
-ratatui = "0.29"
-crossterm = "0.28"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-serde-saphyr = "0.0.6"
-chrono = { version = "0.4", features = ["serde"] }
-uuid = { version = "1.11", features = ["v4"] }
-anyhow = "1.0"
-dirs = "6.0"
-tokio = { version = "1.41", features = ["rt", "rt-multi-thread", "fs", "io-util", "macros"] }
 toml = "1.2.1"
+dirs = "6.0"
+# Versions match egui 0.37 and its pure_glow example; no eframe, no wgpu.
+# egui has no default features; without `default_fonts` all text renders as boxes.
+egui = { version = "0.37", features = ["default_fonts"] }
+egui-winit = { version = "0.37", default-features = false, features = [
+    "clipboard",
+    "wayland",
+    "x11",
+] }
+egui_glow = { version = "0.37", features = ["winit"] }
+glow = "0.17"
+glutin = "0.32.3"
+glutin-winit = "0.5"
+winit = "=0.30.13"
 
 [dev-dependencies]
 tempfile = "3.27.0"
-
-[package.metadata]
-version_display = true
 
 [workspace]
 members = [".", "tools/migrate"]

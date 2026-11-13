@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cheatbox_rust::core::{file_name_for_environment, load_dir, normalise_keys};
-use serde::de::IgnoredAny;
+use cheatbox::core::{file_name_for_environment, load_dir, normalise_keys};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
-use crate::render::{render, DetectSpec};
+use crate::render::{DetectSpec, render};
 
 /// Sample entries from the old agent instructions; not migrated.
 const SAMPLE_FILES: &[&str] = &["docker-ps.yaml", "npm-install.yaml", "vscode-format.yaml"];
@@ -389,7 +389,7 @@ fn self_check(groups: &[Group], target: &Path, outcome: &mut Outcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cheatbox_rust::core::LoadResult;
+    use cheatbox::core::LoadResult;
     use tempfile::TempDir;
 
     fn source(files: &[(&str, &str)]) -> TempDir {
@@ -439,9 +439,11 @@ mod tests {
         assert_ok(&outcome);
         assert!(target.join("visual-studio-code.toml").is_file());
         assert!(target.join("git.toml").is_file());
-        assert!(outcome
-            .lines
-            .contains(&"Git -> git.toml: 1 shortcuts, 1 commands".to_string()));
+        assert!(
+            outcome
+                .lines
+                .contains(&"Git -> git.toml: 1 shortcuts, 1 commands".to_string())
+        );
 
         let result = load(&target);
         let names: Vec<&str> = result
@@ -512,10 +514,12 @@ mod tests {
             ("Shortcuts/b.yaml", &shortcut("E", "B", "Ctrl +", "x")),
         ]);
         let (outcome, target, _out) = run(&src);
-        assert!(outcome
-            .warnings
-            .iter()
-            .any(|w| w.contains("\"Ctrl +\"") && w.contains("kept unchanged")));
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|w| w.contains("\"Ctrl +\"") && w.contains("kept unchanged"))
+        );
         // The invalid keys make the self-check fail.
         assert!(outcome.errors.iter().any(|e| e.starts_with("self-check")));
         let text = fs::read_to_string(target.join("e.toml")).unwrap();
@@ -626,10 +630,12 @@ type: Command
         let src = source(&[("Commands/a.yaml", &shortcut("E", "A", "A", "x"))]);
         let (outcome, target, _out) = run(&src);
         assert_ok(&outcome);
-        assert!(outcome
-            .warnings
-            .iter()
-            .any(|w| w.contains("does not match")));
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|w| w.contains("does not match"))
+        );
         assert_eq!(load(&target).environments[0].shortcuts.len(), 1);
     }
 
@@ -696,8 +702,14 @@ type: Command
     #[test]
     fn round_trip_through_loader() {
         let src = source(&[
-            ("Shortcuts/a.yaml", &shortcut("Firefox", "Open add-ons", "ctrl+shift+a", "Misc")),
-            ("Shortcuts/b.yaml", &shortcut("Firefox", "Next", ",, A", "Misc")),
+            (
+                "Shortcuts/a.yaml",
+                &shortcut("Firefox", "Open add-ons", "ctrl+shift+a", "Misc"),
+            ),
+            (
+                "Shortcuts/b.yaml",
+                &shortcut("Firefox", "Next", ",, A", "Misc"),
+            ),
             (
                 "Commands/c.yaml",
                 "command: 'explorer.exe \"%APPDATA%\\Mozilla\"'\nenvironment: Firefox\nname: Profile\ntype: Command\ntags:\n  - settings\n",

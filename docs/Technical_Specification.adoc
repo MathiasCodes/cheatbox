@@ -94,6 +94,7 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 *Display*:
 
 * Each row shows the name, the keys or command, and the environment and category in a muted style.
+  In the grouped list without a search term, environment and category are shown once as a muted group heading instead of in every row.
 * Keys are rendered as key caps; see <<key-notation,key notation>>.
 * Placeholders such as `<branch>` in commands are highlighted.
 

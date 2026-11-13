@@ -355,12 +355,11 @@ fn canonical_key(key: &str) -> String {
         return named.to_string();
     }
 
-    if let Some(number) = lower.strip_prefix('f') {
-        if let Ok(n @ 1..=24) = number.parse::<u8>() {
-            if !number.starts_with('0') {
-                return format!("F{n}");
-            }
-        }
+    if let Some(number) = lower.strip_prefix('f')
+        && let Ok(n @ 1..=24) = number.parse::<u8>()
+        && !number.starts_with('0')
+    {
+        return format!("F{n}");
     }
 
     key.to_string()

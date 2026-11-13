@@ -22,7 +22,7 @@ pub struct LoadResult {
     pub errors: Vec<LoadError>,
 }
 
-/// An error in a data file; the file is skipped.
+/// An error in a data file (the file is skipped) or in the configuration file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadError {
     pub path: PathBuf,
@@ -213,7 +213,7 @@ fn parse_environment(path: &Path, content: &str) -> Result<(Environment, usize),
 }
 
 /// 1-based line of a byte offset.
-fn line_of(content: &str, offset: usize) -> usize {
+pub(super) fn line_of(content: &str, offset: usize) -> usize {
     let end = offset.min(content.len());
     content.as_bytes()[..end]
         .iter()
@@ -371,8 +371,7 @@ os = "windows"
 
     #[test]
     fn invalid_keys_are_reported_with_line() {
-        let content =
-            "name = \"Test\"\n\n[[shortcuts]]\nname = \"A\"\nkeys = \"A\"\n\n[[shortcuts]]\nname = \"B\"\nkeys = \"Ctrl + \"\n";
+        let content = "name = \"Test\"\n\n[[shortcuts]]\nname = \"A\"\nkeys = \"A\"\n\n[[shortcuts]]\nname = \"B\"\nkeys = \"Ctrl + \"\n";
         let dir = data_dir(&[("test.toml", content)]);
         let result = load(&dir);
         assert!(result.environments.is_empty());
