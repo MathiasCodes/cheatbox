@@ -4,11 +4,14 @@
 
 == Purpose
 
-This style guide describes the look of Rust desktop applications with an egui user interface on Windows 11 and KDE Plasma.
-Cheatbox is the reference implementation; the rules are written so that they apply to other applications of the same kind.
+This style guide describes the look of Rust desktop applications with an egui user interface on Windows 11 and, where an application supports it, KDE Plasma.
+It applies whether the application runs egui on eframe or on its own integration of winit and a renderer.
+Cheatbox is the reference implementation; the rules are written so that they apply to other applications of the same kind, such as the Serilog Editor.
 
-This version covers design tokens and the theme.
-Widgets, window types, interaction, feedback, platform integration and code patterns are to be added.
+The style guide does not prescribe the language of the user interface; examples are in English.
+
+This version covers design tokens, the theme and widgets.
+Window types, interaction, feedback, platform integration and code patterns are to be added.
 
 == Principles
 
@@ -24,8 +27,9 @@ Widgets, window types, interaction, feedback, platform integration and code patt
 The tokens live in one module, `src/ui/theme.rs`, which depends on egui only, so that it can be copied into another application.
 A separate crate is considered once a second application uses it.
 
-* `theme::apply` is called once for every egui context, next to the installation of the system fonts.
+* `theme::apply` is called once for every egui context, next to the installation of the system fonts; with eframe, in the creation context of the application.
   It writes the tokens into egui's style for both the light and the dark variant.
+* The theme preference is the system's; if the system does not report its mode, the light variant is used, as on a default Windows installation.
 * Code that needs a colour role egui does not know reads it from `theme::palette`, which returns the palette matching `Visuals::dark_mode`.
 * Layout values that belong to one window, such as its size or the width of a column, stay named constants in that window's module.
   They are not tokens, but they follow the spacing scale where possible.
@@ -69,6 +73,10 @@ Sizes:
 |`CONTROL_HEIGHT`
 |24
 |Minimum height of buttons, text fields and list rows.
+
+|`DIALOG_MAX_WIDTH`
+|480
+|Maximum width of the content of modal dialogs; longer text wraps.
 |===
 
 egui's own spacing is set from these tokens: `item_spacing` is `M` × `S`, `button_padding` is `M` × `S` and the height of `interact_size` is `CONTROL_HEIGHT`.
@@ -94,6 +102,7 @@ Chips are pills: their radius is half their height.
 
 The user interface uses the system fonts: Segoe UI, Segoe UI Semibold (else Bold) and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif`, `sans-serif:bold` and `monospace` on Linux.
 egui's `strong` only changes the colour, so bold text needs its own font family; without a bold font it falls back to the regular one.
+A font file is checked before it is handed to egui, because egui panics on data that is not a font; a font that fails the check is left out, and egui's built-in fonts take its place.
 
 [cols="1,1,4"]
 |===
@@ -111,9 +120,13 @@ egui's `strong` only changes the colour, so bold text needs its own font family;
 |12
 |Hints below fields, secondary information in list rows.
 
+|`Section` (custom)
+|14, bold family, `text` colour
+|Headings of sections in forms and settings pages.
+
 |`Group` (custom)
 |12, bold family, `text` colour
-|Headings of groups in lists and of form sections.
+|Headings of groups in lists.
 
 |`Heading`
 |18
@@ -278,3 +291,125 @@ Elements with their own background, such as key caps, keep their colours.
 
 `on_accent` and `highlight` have no counterpart in egui and are read from `theme::palette`.
 egui's `warn_fg_color` is not used by the application.
+
+[[widgets]]
+== Widgets
+
+Reusable widgets live in one module, `src/ui/widgets.rs`, which depends on egui and the theme module only, so that it can be copied together with it.
+Controls that only one application needs, such as the key capture control of Cheatbox, stay in that application and are built from these widgets.
+
+General rules:
+
+* A widget takes its spacing, sizes and colours from the tokens; callers do not adjust its look.
+* Every input field is linked to its label with `labelled_by`, so that screen readers and tests built on the accessibility tree find it by its label.
+* A state is never shown by colour alone.
+  A list entry that failed to load, for example, has an icon or a text in addition to its colour, because in a selected row all text takes the selection's colour.
+
+=== Buttons
+
+[cols="1,2,3"]
+|===
+|Kind |Look |Use
+
+|Primary
+|Fill `accent`, text `on_accent`
+|The main action of a window or dialog, such as "Save" or "Start".
+At most one per window.
+
+|Normal
+|egui's button in the colours of the theme
+|All other actions, including actions that stop or cancel something without losing data.
+
+|Danger
+|Text `danger`, normal fill
+|Actions that destroy data or discard changes, such as "Delete", "Discard" or "Reload" over unsaved changes.
+A danger button always asks for confirmation first, unless it is itself the confirming button of a dialog.
+|===
+
+*Button bar*:
+
+* The buttons that close a window or dialog are right-aligned, with the primary button first: `Save` `Close`, or `Delete` `Cancel` in a confirmation.
+* Buttons that act on the content without closing the window, such as "Duplicate" or "Delete" in an edit window, are left-aligned.
+* In a window, the button bar is a bottom panel with the window margin; in a dialog, it follows the content after a gap of `M`.
+
+=== Form fields
+
+A form field consists of a label, the input control and, below it, an optional hint or error.
+
+[cols="1,3"]
+|===
+|Layout |Use
+
+|Label above
+|The default, for forms with long labels or wide fields, such as an edit window.
+The label is `Body` in `text`, the gap to the next field is `L`.
+
+|Label beside
+|Dense settings forms with short labels, such as the settings of a sink.
+Labels and fields form a two-column grid; the labels are left-aligned.
+|===
+
+* A hint is `Small` in `text_muted`, directly below the control.
+* An error is `Small` in `danger`, directly below the control it refers to, and replaces the hint while it is shown.
+  Errors that do not belong to one field, such as a failed save, appear in the place the feedback rules define.
+* Fields that only apply while a checkbox is on are indented below that checkbox, with egui's indentation line, and are disabled while it is off.
+
+=== Text field with suggestions
+
+A text field that accepts free text and offers known values, such as existing environments or categories.
+
+* The list of suggestions opens below the field while typing and with `↓`; it shows the known values that match the text.
+* `↑` and `↓` move through the list, `Enter` or `Tab` takes the selected value, `Esc` closes the list and keeps the text.
+* The field looks like any text field; a separate "Choose…" button is not used.
+
+=== Chip
+
+A small label for an active filter or context, shown in front of the field it applies to.
+
+* Pill shape, fill `accent`, text `on_accent` in `Body`, inner margin `M` × `XS`.
+
+=== Key cap
+
+A key of a keyboard shortcut.
+
+* Fill `field`, outline `border`, radius `RADIUS_SMALL`, inner margin `S` × `XS`, text `Monospace` in `text`.
+* Separators between keys, such as `+` or `,`, are plain `Monospace` text in `text_muted`.
+* Key caps keep their colours in a selected row.
+* The widget draws one key cap; which keys a shortcut consists of and how they are separated is up to the application.
+
+=== Lists
+
+*List row*:
+
+* Inner margin `M` × `S`, radius `RADIUS_SMALL`, height at least `CONTROL_HEIGHT`, gap between rows `XS`.
+* A selected row is filled with `selection`, and all its text is `on_selection`; a row under the pointer is filled with `field_hover`.
+* A row with several columns gives each column a fixed width and truncates text that does not fit with "…".
+* A list with one column of plain text uses egui's selectable label, which follows the same rules through the theme.
+
+*Group heading*:
+
+* Text style `Group`, indented by `M` so that it lines up with the text of the rows.
+* A gap of `L` separates a group from the previous one.
+
+=== Section heading
+
+* Text style `Section`, followed by a gap of `M` to the first field.
+* A gap of `XL` separates a section from the previous one.
+
+=== Table
+
+A grid of rows with the same columns, such as log levels per logger.
+
+* A header row names the columns; header labels are `Body` in `text_muted`.
+* Column widths are named constants of the window; a column that holds text takes the remaining width.
+* Rows are `CONTROL_HEIGHT` high.
+* Buttons inside a row, such as adding or removing a row, are small buttons with a fixed width and a tooltip that says what they do.
+
+=== Confirmation dialog
+
+A modal dialog that asks before a destructive action.
+
+* The question names the object and the consequence, for example "Discard the unsaved changes?".
+* The content is at most `DIALOG_MAX_WIDTH` wide.
+* Buttons, right-aligned: the confirming danger button, then "Cancel".
+* `Esc`, `Enter` and a click outside the dialog cancel it; only a click on the danger button, or `Space` while it has the focus, confirms.
