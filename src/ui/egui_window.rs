@@ -36,6 +36,7 @@ impl EguiWindow {
         let gl = Arc::new(gl_window.glow_context());
         let scale = gl_window.window.scale_factor() as f32;
         let egui_glow = EguiGlow::new(event_loop, Arc::clone(&gl), None, Some(scale), true);
+        super::fonts::install(&egui_glow.egui_ctx);
 
         let window = gl_window.window.id();
         // The callback must be `Sync`; the proxy is not on every platform.

@@ -105,6 +105,8 @@ The environment is that of the context chip, else that of the selected entry; th
   In the grouped list without a search term, environment and category are shown once as a muted group heading instead of in every row.
 * Keys are rendered as key caps; see <<key-notation,key notation>>.
 * Placeholders such as `<branch>` in commands are highlighted.
+* Both windows use the system fonts, loaded at start-up: Segoe UI and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif` and `monospace` on Linux (on KDE the configured general and fixed-width fonts).
+  egui's built-in fonts remain as fallback for missing glyphs and for a font that cannot be found.
 
 === Edit window
 

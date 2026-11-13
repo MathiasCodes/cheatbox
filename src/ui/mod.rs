@@ -4,6 +4,7 @@ mod app;
 mod display;
 mod edit_window;
 mod egui_window;
+mod fonts;
 mod gl_window;
 mod popup;
 mod shortcut_editor;
