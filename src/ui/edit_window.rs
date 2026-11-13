@@ -262,6 +262,13 @@ impl EditWindow {
         if save_key {
             action = self.save();
         }
+        // `Esc` acts like Close, unless it closes a confirmation or a drop-down.
+        let close_key = self.confirm.is_none()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+        if close_key && self.request_close() {
+            action = EditAction::Close;
+        }
 
         egui::Panel::bottom("edit_buttons").show(ui, |ui| {
             ui.add_space(6.0);

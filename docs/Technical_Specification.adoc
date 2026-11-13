@@ -134,7 +134,8 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 * The environment field accepts an existing environment (chosen from a list or typed, compared case-insensitively) or a new name; for a new name the window shows the file name it will be saved as.
 * The category field offers the categories of the chosen environment and accepts free text.
 * Keywords are entered comma-separated.
-* Buttons: Save (also `Ctrl+S`), Duplicate, Delete and Close.
+* Buttons: Save (also `Ctrl+S`), Duplicate, Delete and Close (also `Esc`).
+  `Esc` closes an open confirmation or drop-down list first, and is recorded while the shortcut editor records.
   Duplicate turns the window into a new, unsaved entry with the current values and " (copy)" appended to the name; the original entry stays unchanged.
 * Before saving, the environment, the name and the keys or the command are required, and the keys must be valid.
   Validation errors, write errors and entries changed on disk are shown in the window.
