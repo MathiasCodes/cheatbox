@@ -182,8 +182,12 @@ The shortcut editor records raw winit keyboard events, not egui events; see <<de
 
 *Recording*:
 
-* Recording runs while the capture control has the focus; it starts with a click on the control and stops with a click elsewhere.
-  While recording, all keys including `Tab` and `Esc` are recorded, so the focus cannot be moved with the keyboard.
+* Recording runs while the capture control has the focus; it starts when the control gets the focus and stops when it loses it.
+  While recording, all keys including `Tab` and `Esc` are recorded.
+* Recording pauses two seconds after the last combination, when no further combination can extend the sequence; before the first combination it waits indefinitely.
+  While paused, the control keeps the focus, but keys reach the window again, so `Ctrl+S` saves and `Tab` moves the focus.
+  `Enter`, `Space` or a click on the control resumes recording, as does "Add alternative"; the next combination then replaces the value, unless "Add alternative" was used.
+  The control shows whether it records or is paused.
 * While recording, raw key press events and modifier changes of the edit window are not passed to egui; release events are, so egui's key state stays consistent.
   When recording stops, egui receives the current modifier state.
 * The first combination replaces the value.

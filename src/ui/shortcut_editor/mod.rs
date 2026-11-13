@@ -5,6 +5,8 @@ mod adapter;
 mod recorder;
 
 use cheatbox::core::{KeySpec, Os, normalise_keys};
+use std::time::Instant;
+
 use egui::{
     Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, TextEdit, TextStyle, Ui, vec2,
 };
@@ -60,9 +62,26 @@ impl ShortcutEditor {
     }
 
     /// Whether raw key events should go to [`ShortcutEditor::handle_key`]
-    /// instead of egui.
+    /// instead of egui; not while recording is paused.
     pub fn is_recording(&self) -> bool {
-        self.focused && !self.text_mode
+        self.focused && !self.text_mode && self.recorder.is_recording_at(Instant::now())
+    }
+
+    /// Pauses recording when its time is up and schedules a repaint for that
+    /// time, so the control shows the pause without further input.
+    fn update_pause(&mut self, ui: &Ui) {
+        if !self.focused || self.text_mode {
+            return;
+        }
+        let now = Instant::now();
+        if self.recorder.update(now) {
+            // egui did not see the modifier changes while recording.
+            self.stopped = true;
+        }
+        if let Some(deadline) = self.recorder.pause_deadline() {
+            ui.ctx()
+                .request_repaint_after(deadline.saturating_duration_since(now));
+        }
     }
 
     /// Records a raw key event; returns `true` if the value changed.
@@ -109,6 +128,7 @@ impl ShortcutEditor {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, os: Os) {
+        self.update_pause(ui);
         if self.text_mode {
             self.text_ui(ui);
         } else {
@@ -156,6 +176,7 @@ impl ShortcutEditor {
     /// The capture control: key caps in a frame that takes the focus on click.
     fn capture_ui(&mut self, ui: &mut Ui, os: Os) {
         let recording = self.is_recording();
+        let paused = self.focused && self.recorder.is_paused();
         let visuals = ui.visuals().clone();
         let stroke = if recording {
             Stroke::new(1.5, visuals.error_fg_color)
@@ -199,6 +220,11 @@ impl ShortcutEditor {
             });
 
         let response = ui.interact(frame.response.rect, Id::unique(CAPTURE_ID), Sense::click());
+        // egui reports `Enter` and `Space` on the focused control as a click.
+        if response.clicked() && paused {
+            self.recorder.resume();
+            ui.ctx().request_repaint();
+        }
         if response.clicked() || std::mem::take(&mut self.request_focus) {
             response.request_focus();
         } else if response.clicked_elsewhere() && response.has_focus() {
@@ -214,12 +240,16 @@ impl ShortcutEditor {
             ui.ctx().request_repaint();
         }
 
-        let hint = if !recording {
+        let hint = if paused {
+            Some("Paused – press Enter or Space, or click, to record again.")
+        } else if !recording {
             None
         } else if self.recorder.is_alternative_armed() {
             Some("The next combination is added as an alternative.")
         } else {
-            Some("Combinations within 2 s form a sequence; click elsewhere to stop.")
+            Some(
+                "Combinations within 2 s form a sequence; recording pauses 2 s after the last one.",
+            )
         };
         if let Some(hint) = hint {
             ui.label(RichText::new(hint).small().weak());

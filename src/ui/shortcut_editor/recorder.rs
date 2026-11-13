@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use cheatbox::core::{Combination, KeySpec, Modifier, canonical_key};
 
 /// A combination pressed within this time after the previous one is appended
-/// to the sequence; a later one replaces the value.
+/// to the sequence. When this time has passed after the last combination,
+/// recording pauses; after resuming, the next combination replaces the value.
 pub const SEQUENCE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A key as reported by the windowing library.
@@ -101,6 +102,8 @@ pub struct Recorder {
     last: Option<Instant>,
     /// The next combination starts a new alternative.
     alternative_armed: bool,
+    /// Recording is paused: key events are not recorded until [`Recorder::resume`].
+    paused: bool,
 }
 
 impl Recorder {
@@ -127,8 +130,10 @@ impl Recorder {
         self.set_value(None);
     }
 
-    /// The next combination starts a new alternative instead of replacing the value.
+    /// The next combination starts a new alternative instead of replacing the
+    /// value. Resumes recording, which then waits for that combination.
     pub fn arm_alternative(&mut self) {
+        self.resume();
         self.alternative_armed = true;
     }
 
@@ -136,11 +141,48 @@ impl Recorder {
         self.alternative_armed
     }
 
-    /// Forgets held keys and the sequence timing, for example when the control
-    /// gets or loses the focus.
+    /// Forgets held keys and the sequence timing and records again, for example
+    /// when the control gets or loses the focus.
     pub fn reset_input(&mut self) {
+        self.resume();
+    }
+
+    /// Records again after a pause. Recording waits for the next combination,
+    /// which replaces the value unless an alternative is armed.
+    pub fn resume(&mut self) {
+        self.paused = false;
         self.altgr = false;
         self.last = None;
+    }
+
+    /// When recording pauses: [`SEQUENCE_TIMEOUT`] after the last combination.
+    /// `None` while paused and before the first combination after (re)starting,
+    /// when recording waits indefinitely.
+    pub fn pause_deadline(&self) -> Option<Instant> {
+        if self.paused {
+            return None;
+        }
+        self.last
+            .and_then(|last| last.checked_add(SEQUENCE_TIMEOUT))
+    }
+
+    /// Whether key events are recorded at `now`.
+    pub fn is_recording_at(&self, now: Instant) -> bool {
+        !self.paused && self.pause_deadline().is_none_or(|deadline| now < deadline)
+    }
+
+    /// Pauses recording if the deadline has passed; returns `true` if it paused now.
+    pub fn update(&mut self, now: Instant) -> bool {
+        if self.paused || self.is_recording_at(now) {
+            return false;
+        }
+        self.paused = true;
+        self.altgr = false;
+        true
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
     }
 
     pub fn set_modifiers(&mut self, modifiers: ModifierState) {
@@ -149,7 +191,8 @@ impl Recorder {
 
     /// Handles a key event; returns `true` if the value changed.
     pub fn handle(&mut self, event: &RawKeyEvent) -> bool {
-        if event.synthetic {
+        self.update(event.time);
+        if event.synthetic || self.paused {
             return false;
         }
         if is_altgr(&event.logical) || is_altgr(&event.without_modifiers) {
@@ -451,7 +494,11 @@ mod tests {
         kb.key(0, chr("g"));
         kb.key(100, chr("g"));
         assert_eq!(kb.value(), "G, G");
-        kb.key(2200, chr("j"));
+        // Recording has paused; the key is not recorded.
+        assert!(!kb.key(2200, chr("j")));
+        assert_eq!(kb.value(), "G, G");
+        kb.recorder.resume();
+        assert!(kb.key(2300, chr("j")));
         assert_eq!(kb.value(), "J");
     }
 
@@ -577,6 +624,7 @@ mod tests {
         assert_eq!(kb.value(), "AltGr + Q");
         // Held until released.
         kb.release(80, named(NamedKey::AltGraph), named(NamedKey::AltGraph));
+        kb.recorder.resume();
         kb.key(5000, chr("q"));
         assert_eq!(kb.value(), "Q");
     }
@@ -668,5 +716,83 @@ mod tests {
         kb.recorder.reset_input();
         kb.key(200, chr("c"));
         assert_eq!(kb.value(), "C");
+    }
+
+    fn at(kb: &Keyboard, ms: u64) -> Instant {
+        kb.start + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn pauses_two_seconds_after_last_combination() {
+        let mut kb = Keyboard::new();
+        kb.key(0, chr("g"));
+        kb.key(1000, chr("g"));
+        assert_eq!(kb.recorder.pause_deadline(), Some(at(&kb, 3000)));
+        assert!(kb.recorder.is_recording_at(at(&kb, 2999)));
+        assert!(!kb.recorder.update(at(&kb, 2999)));
+        assert!(!kb.recorder.is_recording_at(at(&kb, 3000)));
+        assert!(kb.recorder.update(at(&kb, 3000)));
+        assert!(kb.recorder.is_paused());
+        assert_eq!(kb.recorder.pause_deadline(), None);
+        assert!(!kb.recorder.update(at(&kb, 4000)));
+        assert!(!kb.key(3500, chr("x")));
+        assert_eq!(kb.value(), "G, G");
+    }
+
+    #[test]
+    fn no_pause_before_first_combination() {
+        let mut kb = Keyboard::new();
+        assert_eq!(kb.recorder.pause_deadline(), None);
+        assert!(!kb.recorder.update(at(&kb, 60_000)));
+        assert!(kb.recorder.is_recording_at(at(&kb, 60_000)));
+        assert!(kb.key(60_000, chr("a")));
+        assert_eq!(kb.value(), "A");
+    }
+
+    #[test]
+    fn modifiers_alone_do_not_start_the_pause_timer() {
+        let mut kb = Keyboard::new();
+        kb.modifiers(true, false, false, false);
+        kb.key(0, named(NamedKey::Control));
+        assert_eq!(kb.recorder.pause_deadline(), None);
+        assert!(kb.recorder.is_recording_at(at(&kb, 10_000)));
+        assert!(kb.key(10_000, chr("s")));
+        assert_eq!(kb.value(), "Ctrl + S");
+    }
+
+    #[test]
+    fn resume_replaces_value_and_waits() {
+        let mut kb = Keyboard::new();
+        kb.key(0, chr("a"));
+        kb.recorder.update(at(&kb, 2500));
+        kb.recorder.resume();
+        assert!(!kb.recorder.is_paused());
+        assert_eq!(kb.recorder.pause_deadline(), None);
+        assert!(kb.key(30_000, chr("b")));
+        assert_eq!(kb.value(), "B");
+    }
+
+    #[test]
+    fn add_alternative_resumes_armed() {
+        let mut kb = Keyboard::new();
+        kb.key(0, chr("j"));
+        kb.recorder.update(at(&kb, 2500));
+        assert!(kb.recorder.is_paused());
+        kb.recorder.arm_alternative();
+        assert!(!kb.recorder.is_paused());
+        assert_eq!(kb.recorder.pause_deadline(), None);
+        assert!(kb.key(30_000, named(NamedKey::ArrowDown)));
+        assert_eq!(kb.value(), "J / ↓");
+    }
+
+    #[test]
+    fn focus_change_restarts_recording() {
+        let mut kb = Keyboard::new();
+        kb.key(0, chr("a"));
+        kb.recorder.update(at(&kb, 5000));
+        kb.recorder.reset_input();
+        assert!(!kb.recorder.is_paused());
+        assert!(kb.key(6000, chr("b")));
+        assert_eq!(kb.value(), "B");
     }
 }
