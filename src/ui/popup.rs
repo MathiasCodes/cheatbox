@@ -20,9 +20,6 @@ use super::display::{
 };
 use super::edit_window::EditRequest;
 
-/// Wayland app id; KWin reports it as the window's resource class.
-#[cfg(target_os = "linux")]
-const APP_ID: &str = "cheatbox";
 const TITLE: &str = "Cheatbox";
 /// Logical size of the popup.
 const SIZE: LogicalSize<f64> = LogicalSize::new(720.0, 480.0);
@@ -256,7 +253,7 @@ impl Popup {
         #[cfg(target_os = "linux")]
         {
             use winit::platform::wayland::WindowAttributesExtWayland as _;
-            attributes = attributes.with_name(APP_ID, APP_ID);
+            attributes = attributes.with_name(crate::platform::APP_ID, crate::platform::APP_ID);
         }
         #[cfg(windows)]
         {

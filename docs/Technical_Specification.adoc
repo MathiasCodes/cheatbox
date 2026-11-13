@@ -24,6 +24,7 @@ It replaces the earlier terminal UI design and the Go/Wails implementation, whic
 
 |Other Wayland desktops
 |Basic support: the user binds a desktop shortcut to `cheatbox toggle`; no context filter, no window placement.
+Cheatbox is not resident there, see <<process-model,process model>>.
 
 |X11
 |No X11-specific code.
@@ -45,6 +46,7 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 
 * A global hotkey toggles the popup.
   The default is `Win+Y` on Windows and `Meta+Y` on KDE.
+  On KDE it is changed in the system settings, where it is listed as "Cheatbox: show popup".
 * The popup closes on `Esc`, after an entry has been used and, unless `hide_on_focus_loss` is disabled, when it loses focus.
 * Focus loss hides the popup only after a short delay, because focus changes are reported several times in quick succession.
   A new activation cancels a pending hide.
@@ -63,8 +65,9 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 
 *Context filter*:
 
-* When the popup opens, Cheatbox determines the application that was in the foreground.
+* When the popup opens, Cheatbox determines the application that was in the foreground: its process image name on Windows, its window resource class on KDE.
 * If an environment declares this application in its `detect` section, the list is restricted to that environment.
+  Only the list of the current platform is used: `detect.windows` on Windows, `detect.kde` on Linux.
   Names are compared case-insensitively.
 * The active context is shown as a chip in front of the search field.
 * `Backspace` in an empty search field removes the context filter.
@@ -208,8 +211,11 @@ Cheatbox is a single executable.
 |`platform::windows`
 |Global hotkey, foreground application, showing and hiding the popup, single instance.
 
-|`platform::kde`
-|D-Bus service, embedded KWin script.
+|`platform::linux`
+|D-Bus service, single instance, embedded KWin script.
+
+|`platform::generic`
+|Fallback for other targets: plain winit calls, no single instance, not resident.
 
 |`ui`
 |egui user interface: launcher popup, edit window, shortcut editor.
@@ -219,6 +225,7 @@ The user interface uses egui on a custom integration of winit, egui-winit and eg
 Cheatbox owns the event loop: it receives every winit event, passes it on to egui and hands raw keyboard events to the shortcut editor while it records.
 It also decides when windows are repainted, independently of whether they are visible.
 
+[[process-model]]
 === Process model
 
 * Only one instance runs per user session.
@@ -228,7 +235,36 @@ It also decides when windows are repainted, independently of whether they are vi
   A request is one line with the command name (`show`, `toggle` or `quit`); the pipe rejects remote clients.
 * The forwarding instance allows the running instance to take the foreground (`AllowSetForegroundWindow`), so the popup gets the focus when it is shown from a terminal or a desktop shortcut.
 * On Linux the well-known D-Bus name ensures a single instance; requests are D-Bus method calls.
-  The name is requested without allowing replacement, because by default a second instance would take the name over.
+  The name is requested without allowing replacement and without queueing, because by default a second instance would take the name over.
+  If the name is already owned, the process forwards its request with a method call and exits.
+
+*D-Bus interface* (Linux, session bus):
+
+[cols="1,3"]
+|===
+|Item |Value
+
+|Name
+|`io.github.cheatbox.Cheatbox`
+
+|Object path
+|`/io/github/cheatbox/Cheatbox`
+
+|Interface
+|`io.github.cheatbox.Cheatbox`
+
+|`Activate(s resource_class)`
+|Called by the KWin script when it shows the popup; the argument is the resource class of the window that was active before, empty if there was none.
+
+|`Hidden()`
+|Called by the KWin script when it has minimised the popup.
+
+|`Show()`, `Toggle()`, `Quit()`
+|Requests of a second instance: `cheatbox show`, `toggle` and `quit`.
+|===
+
+The service runs on its own thread, because zbus 6 has no blocking API.
+Calls made by Cheatbox itself (forwarding a request, loading the KWin script, triggering its shortcut) use a short-lived connection of their own.
 
 *Command line*:
 
@@ -253,7 +289,10 @@ If an instance is already running, the popup is shown instead.
 |Shows the usage.
 |===
 
-On platforms without a resident integration (currently everything except Windows), the popup is shown at start and the process exits when the popup closes.
+Cheatbox is resident on Windows and on KDE with the KWin script loaded.
+Elsewhere it is not: the popup is shown at start and the process exits when the popup closes, unless the edit window is open.
+This applies to other Wayland desktops, because a Wayland client cannot hide, restore or focus its own window, and to KDE when the KWin script cannot be loaded.
+On Linux the single instance still applies, so a second `cheatbox toggle` closes the popup.
 
 === Windows integration
 
@@ -278,17 +317,36 @@ Wayland does not let applications register global hotkeys, query the active wind
 On KDE these tasks are done by a KWin script embedded in Cheatbox.
 Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no installation and no root rights are needed.
 
+*Loading*:
+
+* KDE is detected by the D-Bus name `org.kde.KWin` having an owner.
+* The script is embedded in the executable, written to `$XDG_RUNTIME_DIR/cheatbox-kwin.js` (without `XDG_RUNTIME_DIR`: the temporary directory, with the process id in the file name) and loaded under the plugin name `cheatbox` with `loadScript`, then started with `run` on its script object (`/Scripting/Script<id>`), or with `start` if that fails.
+* A script of the same plugin name that is still loaded, for example after a crash, is unloaded first.
+* The script is loaded before the popup window is created, and unloaded and its file removed when Cheatbox exits.
+* If the script cannot be loaded, the reason is shown in the error area of the popup and Cheatbox is not resident, see <<process-model,process model>>.
+
 *The KWin script*:
 
-* registers the global shortcut with `registerShortcut`, so it can be changed in the KDE system settings;
-* on the shortcut, reads the resource class of the active window (for example `code`) and passes it to Cheatbox through D-Bus;
+* registers the global shortcut with `registerShortcut` under the name `Cheatbox Show Popup`, shown as "Cheatbox: show popup", with the default `Meta+Y`, so it can be changed in the KDE system settings;
+* on the shortcut, reads the resource class of the active window (for example `code`) and passes it to Cheatbox with `Activate`;
 * restores the Cheatbox window, centres it on the mouse cursor within the work area of the cursor's screen, and activates it;
-* minimises the Cheatbox window when the shortcut is pressed while it is active;
-* sets the Cheatbox window to stay above other windows and hides it from the task bar and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded.
+* minimises the Cheatbox window and calls `Hidden` when the shortcut is pressed while it is active;
+* sets the Cheatbox window to stay above other windows and hides it from the task bar, the pager and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded;
+* minimises the window when it appears, so the resident instance starts hidden, unless the popup was asked for before the window existed;
+* manages only the popup, identified by the resource class `cheatbox`; the edit window (`cheatbox-edit`) is a regular window.
 
 Activation through the script is not blocked by KWin's focus stealing prevention.
-Cheatbox hides the popup by minimising its window.
-The D-Bus service runs on its own thread, because zbus 6 has no blocking API.
+Cheatbox hides the popup itself by minimising its window.
+Wayland does not tell a client whether its window is minimised, so Cheatbox tracks the state: shown on `Activate`, hidden when it minimises the window or on `Hidden`.
+
+*Requests from the command line*:
+A Wayland client cannot restore or activate its own window, and a KWin script cannot receive D-Bus calls.
+For `cheatbox show` and `cheatbox toggle`, Cheatbox therefore triggers the script's shortcut action through KDE's global shortcut service (`org.kde.kglobalaccel`, object `/component/kwin`, method `invokeShortcut`), as if the shortcut had been pressed.
+`show` does this only if the popup is not already shown and focused; `toggle` hides the popup itself if it is shown and focused.
+The context is then the window that was active when the command ran, for example the terminal.
+
+*Edit window*:
+On Wayland winit cannot focus a window, so an edit window that is already open is not brought to the front when another entry is opened from the popup.
 
 *Input method events*:
 While the search field has the focus, KWin answers egui's updates of the input method cursor area with empty preedit events.
@@ -312,6 +370,10 @@ Script -> Cheatbox : Activate(resourceClass) (D-Bus)
 Script -> KWin : restore, centre on cursor,\nactivate Cheatbox window
 User -> Cheatbox : search, Enter
 Cheatbox -> KWin : minimise own window
+== cheatbox toggle ==
+User -> Cheatbox : second process: Toggle() (D-Bus)
+Cheatbox -> KWin : kglobalaccel invokeShortcut\n("Cheatbox Show Popup")
+KWin -> Script : shortcut callback
 @enduml
 ----
 
@@ -538,12 +600,14 @@ egui has no default features; the feature `default_fonts` is required, otherwise
 
 |`zbus`
 |D-Bus service and KWin scripting interface on Linux.
+Only the features `default-rt` and `service` are used.
 
 |`nucleo-matcher`
 |Fuzzy search.
 
 |`arboard`
-|Clipboard, including Wayland.
+|Clipboard, including Wayland through the feature `wayland-data-control` on Linux.
+One clipboard object is kept for the lifetime of the process.
 
 |`serde`, `toml`
 |Reading data and configuration files.
@@ -600,6 +664,13 @@ The following points showed up in the KDE spike and are to be resolved on a Linu
   KWin reports the resource name as the executable name, which may be what Krohnkite compares against.
 * With the focus policy "focus follows mouse", the popup lost the focus after small mouse movements while it was tiled; whether centring on the cursor solves this is not verified yet.
 * The 200 ms timer for hiding on focus loss once fired about two seconds late on Wayland.
+
+The following points of the KDE integration are implemented but not yet verified on KDE Plasma 6:
+
+* Triggering the script's shortcut action with `invokeShortcut` for `cheatbox show` and `cheatbox toggle`.
+* Minimising the popup in `windowAdded` without it flashing up at start-up.
+* Whether KWin activates a newly created edit window, and where the focus goes when the popup is minimised while the edit window is open.
+* With KDE on X11, the popup is mapped only when it is shown for the first time (`set_visible`); whether the script then shows it as on Wayland is untested.
 
 == Migration from the Go/Wails format
 

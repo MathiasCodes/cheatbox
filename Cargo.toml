@@ -50,6 +50,17 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Clipboard on Wayland; the X11 backend is always included.
+arboard = { version = "3.7", default-features = false, features = [
+    "wayland-data-control",
+] }
+# zbus 6 has no blocking API; the connection runs on its own thread.
+zbus = { version = "6", default-features = false, features = [
+    "default-rt",
+    "service",
+] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 

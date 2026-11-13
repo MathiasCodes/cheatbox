@@ -7,7 +7,9 @@ use winit::window::Window;
 use super::{Instance, PlatformEvent, Request};
 
 /// Whether the process stays resident with the popup hidden.
-pub const RESIDENT: bool = false;
+pub fn is_resident() -> bool {
+    false
+}
 
 /// Placeholder; there is no single-instance lock.
 pub struct InstanceGuard;

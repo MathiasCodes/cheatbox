@@ -24,9 +24,11 @@ pub enum UserEvent {
     /// egui asks for a repaint of `window` after `delay`.
     Repaint { window: WindowId, delay: Duration },
     /// The popup was shown; `context` identifies the application that was in the
-    /// foreground before (the process image name on Windows).
+    /// foreground before (the process image name on Windows, the window resource
+    /// class on KDE).
     Activate { context: Option<String> },
-    /// The platform hid the popup (hotkey).
+    /// The platform hid the popup (hotkey); without a resident process the
+    /// application exits unless the edit window is open.
     Hidden,
     /// A request from the command line of a second instance.
     Request(Request),
@@ -186,7 +188,7 @@ impl App {
     /// edit window is open.
     fn hide_popup(&mut self, event_loop: &ActiveEventLoop) {
         self.popup_visible = false;
-        if !platform::RESIDENT && self.edit_window.is_none() {
+        if !platform::is_resident() && self.edit_window.is_none() {
             event_loop.exit();
             return;
         }
@@ -316,7 +318,7 @@ impl App {
             managed.egui.destroy();
         }
         self.edit = None;
-        if !platform::RESIDENT && !self.popup_visible {
+        if !platform::is_resident() && !self.popup_visible {
             event_loop.exit();
         }
     }
@@ -419,6 +421,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Hidden => {
                 self.hide_at = None;
                 self.popup_visible = false;
+                if !platform::is_resident() && self.edit_window.is_none() {
+                    event_loop.exit();
+                    return;
+                }
                 self.popup.reset();
                 self.request_popup_redraw();
             }

@@ -208,6 +208,20 @@ mod tests {
     }
 
     #[test]
+    fn detects_only_with_the_list_of_the_os() {
+        let env = Environment {
+            detect: Detect {
+                windows: vec!["firefox".to_string()],
+                kde: Vec::new(),
+            },
+            ..environment(None)
+        };
+        assert!(env.detects(Os::Windows, "Firefox"));
+        assert!(!env.detects(Os::Linux, "firefox"));
+        assert!(!environment(None).detects(Os::Linux, ""));
+    }
+
+    #[test]
     fn current_os_matches_target() {
         assert_eq!(Os::current() == Os::Windows, cfg!(windows));
     }

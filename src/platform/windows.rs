@@ -20,7 +20,9 @@ use win32::Rect;
 pub use instance::{InstanceGuard, acquire_instance, forward, start_request_server};
 
 /// Whether the process stays resident with the popup hidden.
-pub const RESIDENT: bool = true;
+pub fn is_resident() -> bool {
+    true
+}
 
 /// Gives a window of this process the keyboard focus. winit's `focus_window` is
 /// followed by `SetForegroundWindow`, as for the popup, so a newly shown window is

@@ -36,7 +36,7 @@ pub fn run(config: &Config, config_error: Option<LoadError>, show: bool) -> Resu
     let settings = Settings {
         hotkey: config.hotkey.clone(),
         hide_on_focus_loss: config.hide_on_focus_loss,
-        show_at_start: show || !platform::RESIDENT,
+        show_at_start: show || !platform::is_resident(),
     };
     let mut app = App::new(event_loop.create_proxy(), popup, settings);
     event_loop
