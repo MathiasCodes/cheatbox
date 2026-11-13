@@ -268,7 +268,12 @@ impl App {
         self.edit_title = edit.title();
         self.edit = Some(edit);
         match self.create_window(event_loop, WindowKind::Edit) {
-            Ok(id) => self.edit_window = Some(id),
+            Ok(id) => {
+                self.edit_window = Some(id);
+                // The window is shown after its first frame, which is painted right
+                // away: Windows sends no WM_PAINT to a hidden window.
+                self.redraw(event_loop, id);
+            }
             Err(error) => {
                 self.edit = None;
                 self.popup
@@ -341,8 +346,15 @@ impl ApplicationHandler<UserEvent> for App {
         if self.popup_window.is_some() {
             return;
         }
-        if let Err(error) = self.create_popup(event_loop) {
-            self.fail(event_loop, error);
+        match self.create_popup(event_loop) {
+            // Painted right away: Windows sends no WM_PAINT to a hidden window, so
+            // a redraw request would not arrive before the popup is shown.
+            Ok(()) => {
+                if let Some(id) = self.popup_window {
+                    self.redraw(event_loop, id);
+                }
+            }
+            Err(error) => self.fail(event_loop, error),
         }
     }
 
