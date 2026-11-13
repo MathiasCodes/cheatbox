@@ -102,11 +102,13 @@ The environment is that of the context chip, else that of the selected entry; th
 *Display*:
 
 * Each row shows the name, the keys or command, and the environment and category in a muted style.
-  In the grouped list without a search term, environment and category are shown once as a muted group heading instead of in every row.
+  In the grouped list without a search term, environment and category are shown once as a bold group heading instead of in every row.
 * Keys are rendered as key caps; see <<key-notation,key notation>>.
-* Placeholders such as `<branch>` in commands are highlighted.
-* Both windows use the system fonts, loaded at start-up: Segoe UI and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif` and `monospace` on Linux (on KDE the configured general and fixed-width fonts).
+* Placeholders such as `<branch>` in commands are highlighted, except in the selected row.
+* Both windows use the system fonts, loaded at start-up: Segoe UI, Segoe UI Semibold (else Bold) and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif`, `sans-serif:bold` and `monospace` on Linux (on KDE the configured general and fixed-width fonts).
   egui's built-in fonts remain as fallback for missing glyphs and for a font that cannot be found.
+* The popup has a one-pixel border, because it is borderless and would otherwise blend into a background of similar colour.
+* Spacing, fonts and colours follow the link:ui-styleguide.adoc[UI style guide].
 
 === Edit window
 
@@ -125,7 +127,7 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 
 *Behaviour*:
 
-* The window is a regular, decorated and resizable window of about 560 × 520 logical pixels with its own egui context.
+* The window is a regular, decorated and resizable window of about 600 × 700 logical pixels with its own egui context.
   Its title is "Cheatbox – Edit" for an existing entry and "Cheatbox – New entry" for a new one.
 * It is created when it is first needed and destroyed when it is closed; at most one edit window exists.
   Opening another entry while it has unsaved changes asks whether to discard them.

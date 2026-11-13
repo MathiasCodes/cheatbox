@@ -6,12 +6,13 @@ use cheatbox::core::{
     EntryKind, EntryLocation, EntryValues, Environment, Os, Target, delete_entry,
     file_name_for_environment, save_entry,
 };
-use egui::{Align, Button, Id, Key, Layout, Modifiers, RichText, ScrollArea, TextEdit, Ui};
+use egui::{Align, Button, Frame, Id, Key, Layout, Modifiers, RichText, ScrollArea, TextEdit, Ui};
 use winit::dpi::LogicalSize;
 use winit::event::{KeyEvent, Modifiers as WinitModifiers};
 use winit::window::{Window, WindowAttributes};
 
 use super::shortcut_editor::ShortcutEditor;
+use super::theme;
 
 /// Wayland app id; differs from the popup's, so window rules for the popup do
 /// not apply to the edit window.
@@ -20,10 +21,12 @@ const APP_ID: &str = "cheatbox-edit";
 const TITLE_EDIT: &str = "Cheatbox – Edit";
 const TITLE_NEW: &str = "Cheatbox – New entry";
 /// Logical size of the window.
-const SIZE: LogicalSize<f64> = LogicalSize::new(560.0, 520.0);
+const SIZE: LogicalSize<f64> = LogicalSize::new(600.0, 700.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 360.0);
 /// Width of text fields with a choice button next to them.
 const COMBO_FIELD_WIDTH: f32 = 300.0;
+/// Maximum height of the menu of a choice button.
+const CHOICE_MENU_HEIGHT: f32 = 240.0;
 
 /// What to open in the edit window.
 pub struct EditRequest {
@@ -270,46 +273,59 @@ impl EditWindow {
             action = EditAction::Close;
         }
 
-        egui::Panel::bottom("edit_buttons").show(ui, |ui| {
-            ui.add_space(6.0);
-            if let Some(error) = &self.error {
-                ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
-                ui.add_space(4.0);
-            }
-            ui.horizontal(|ui| {
-                let existing = self.original.is_some();
-                if ui.button("Save").on_hover_text("Ctrl+S").clicked() {
-                    action = self.save();
-                }
-                if ui
-                    .add_enabled(existing, Button::new("Duplicate"))
-                    .on_hover_text("Continue with a new entry with the same values")
-                    .clicked()
-                {
-                    self.duplicate();
-                }
-                if ui.add_enabled(existing, Button::new("Delete")).clicked() {
-                    self.confirm = Some(Confirm::Delete);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Close").clicked() && self.request_close() {
-                        action = EditAction::Close;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-        });
+        let panel_frame = Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(theme::margin(theme::XL, theme::M));
+        egui::Panel::bottom("edit_buttons")
+            .frame(panel_frame)
+            .show(ui, |ui| self.buttons(ui, &mut action));
 
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.fields(ui));
-        });
+        egui::CentralPanel::default_margins()
+            .frame(panel_frame)
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.fields(ui));
+            });
 
         if let Some(confirmed) = self.confirm_ui(ui) {
             action = confirmed;
         }
         action
+    }
+
+    /// The error, if any, and the buttons; Save is the primary action.
+    fn buttons(&mut self, ui: &mut Ui, action: &mut EditAction) {
+        let palette = theme::palette(ui);
+        if let Some(error) = &self.error {
+            ui.label(RichText::new(error).color(palette.danger));
+        }
+        ui.horizontal(|ui| {
+            let existing = self.original.is_some();
+            let save =
+                Button::new(RichText::new("Save").color(palette.on_accent)).fill(palette.accent);
+            if ui.add(save).on_hover_text("Ctrl+S").clicked() {
+                *action = self.save();
+            }
+            if ui
+                .add_enabled(existing, Button::new("Duplicate"))
+                .on_hover_text("Continue with a new entry with the same values")
+                .clicked()
+            {
+                self.duplicate();
+            }
+            if ui
+                .add_enabled(existing, danger_button(ui, "Delete"))
+                .clicked()
+            {
+                self.confirm = Some(Confirm::Delete);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Close").clicked() && self.request_close() {
+                    *action = EditAction::Close;
+                }
+            });
+        });
     }
 
     fn fields(&mut self, ui: &mut Ui) {
@@ -419,9 +435,9 @@ impl EditWindow {
         let mut answer = None;
         let modal = egui::Modal::new(Id::unique("edit_confirm")).show(ui.ctx(), |ui| {
             ui.label(question);
-            ui.add_space(8.0);
+            ui.add_space(theme::M);
             ui.horizontal(|ui| {
-                if ui.button(button).clicked() {
+                if ui.add(danger_button(ui, button)).clicked() {
                     answer = Some(true);
                 }
                 if ui.button("Cancel").clicked() {
@@ -560,25 +576,32 @@ fn split_keywords(text: &str) -> Vec<String> {
 }
 
 fn field_label(ui: &mut Ui, label: &str) {
-    ui.add_space(6.0);
-    ui.label(RichText::new(label).strong());
+    ui.add_space(theme::L);
+    ui.label(label);
+}
+
+/// A button for a destructive action.
+fn danger_button(ui: &Ui, text: &str) -> Button<'static> {
+    Button::new(RichText::new(text).color(theme::palette(ui).danger))
 }
 
 /// A button with a menu of `choices`; choosing one sets `value`.
 fn choice_menu(ui: &mut Ui, id: &str, choices: &[&str], value: &mut String) {
     ui.push_id(id, |ui| {
         ui.menu_button("Choose…", |ui| {
-            ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                for choice in choices {
-                    if ui
-                        .selectable_label(value.as_str() == *choice, *choice)
-                        .clicked()
-                    {
-                        *value = (*choice).to_string();
-                        ui.close();
+            ScrollArea::vertical()
+                .max_height(CHOICE_MENU_HEIGHT)
+                .show(ui, |ui| {
+                    for choice in choices {
+                        if ui
+                            .selectable_label(value.as_str() == *choice, *choice)
+                            .clicked()
+                        {
+                            *value = (*choice).to_string();
+                            ui.close();
+                        }
                     }
-                }
-            });
+                });
         });
     });
 }

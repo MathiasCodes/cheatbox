@@ -56,7 +56,8 @@ Spacing follows a 4 px grid; all values are logical pixels.
 
 |`XL`
 |16
-|Margin of windows and panels.
+|Margin of regular windows and their panels.
+Borderless popups use `M`, so that they stay compact.
 |===
 
 Sizes:
@@ -91,7 +92,8 @@ Chips are pills: their radius is half their height.
 
 == Typography
 
-Both windows use the system fonts: Segoe UI and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif` and `monospace` on Linux.
+The user interface uses the system fonts: Segoe UI, Segoe UI Semibold (else Bold) and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif`, `sans-serif:bold` and `monospace` on Linux.
+egui's `strong` only changes the colour, so bold text needs its own font family; without a bold font it falls back to the regular one.
 
 [cols="1,1,4"]
 |===
@@ -110,7 +112,7 @@ Both windows use the system fonts: Segoe UI and Cascadia Mono (else Consolas) on
 |Hints below fields, secondary information in list rows.
 
 |`Group` (custom)
-|12, strong, `text` colour
+|12, bold family, `text` colour
 |Headings of groups in lists and of form sections.
 
 |`Heading`
@@ -164,7 +166,17 @@ The accent is a fixed blue; the system accent colour is not used.
 |`accent`
 |`#2F6FB3`
 |`#0F6CBD`
-|Selection, keyboard focus, the primary button, chips.
+|The primary button, chips, outline of hovered controls.
+
+|`selection`
+|`#2F6FB3`
+|`#CCE4F7`
+|Selected list rows, selected text.
+
+|`on_selection`
+|`#FFFFFF`
+|`#0A4A85`
+|Text on `selection`; outline of the focused text field.
 
 |`on_accent`
 |`#FFFFFF`
@@ -207,10 +219,23 @@ Contrast ratios of the text colours (WCAG 2.1), against `surface` and `field`:
 |`on_accent` on `accent`
 |5.2
 |5.4
+
+|`on_selection` on `selection`
+|5.2
+|6.9
+
+|`on_selection` on `field` (focus outline)
+|14.2
+|9.0
 |===
 
-`accent` reaches 3.1:1 (dark) and 4.9:1 (light) against `surface`, enough for focus outlines (WCAG 2.1 non-text contrast, 3:1).
 `border` is decorative and has no contrast requirement; a control must not be recognisable by its border alone.
+
+`selection` is separate from `accent` because egui uses one colour, the selection stroke, both for selected text and for the outline of a focused text field.
+In the light variant a full accent fill would need white text, and a white focus outline is invisible on a white field; a light selection with dark blue text satisfies both.
+
+In a selected list row, all text is drawn in `on_selection`, including muted and highlighted text, because these colours do not reach the required contrast on `selection`.
+Elements with their own background, such as key caps, keep their colours.
 
 === Mapping to egui
 
@@ -239,14 +264,17 @@ Contrast ratios of the text colours (WCAG 2.1), against `surface` and `field`:
 |`weak_text_color`
 
 |`accent`
-|`selection.bg_fill`, `hyperlink_color`, stroke of hovered and focused widgets
+|`hyperlink_color`, stroke of hovered and active widgets
 
-|`on_accent`
+|`selection`
+|`selection.bg_fill`
+
+|`on_selection`
 |`selection.stroke`
 
 |`danger`
 |`error_fg_color`
 |===
 
-`highlight` has no counterpart in egui and is read from `theme::palette`.
+`on_accent` and `highlight` have no counterpart in egui and are read from `theme::palette`.
 egui's `warn_fg_color` is not used by the application.

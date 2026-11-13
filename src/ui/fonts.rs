@@ -1,30 +1,33 @@
-//! System fonts: the user interface uses the platform's UI and monospace fonts,
-//! with egui's built-in fonts as fallback for missing glyphs.
+//! System fonts: the user interface uses the platform's UI, bold and monospace
+//! fonts, with egui's built-in fonts as fallback for missing glyphs.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use egui::{Context, FontData, FontDefinitions, FontFamily};
 
+use super::theme::BOLD_FAMILY;
+
 const UI_FONT: &str = "system-ui";
+const BOLD_FONT: &str = "system-bold";
 const MONO_FONT: &str = "system-mono";
 
 /// The system fonts, loaded once and shared by all windows.
 struct SystemFonts {
     ui: Option<Arc<FontData>>,
+    bold: Option<Arc<FontData>>,
     mono: Option<Arc<FontData>>,
 }
 
 /// Installs the system fonts in `ctx`; keeps egui's fonts where none is found.
+/// The bold family always exists; without a bold font it is the regular one.
 pub fn install(ctx: &Context) {
     static FONTS: OnceLock<SystemFonts> = OnceLock::new();
     let fonts = FONTS.get_or_init(|| SystemFonts {
         ui: load(&ui_font_candidates()),
+        bold: load(&bold_font_candidates()),
         mono: load(&mono_font_candidates()),
     });
-    if fonts.ui.is_none() && fonts.mono.is_none() {
-        return;
-    }
 
     let mut definitions = FontDefinitions::default();
     if let Some(ui) = &fonts.ui {
@@ -38,6 +41,15 @@ pub fn install(ctx: &Context) {
             .font_data
             .insert(MONO_FONT.to_owned(), Arc::clone(mono));
         prepend(&mut definitions, FontFamily::Monospace, MONO_FONT);
+    }
+    let regular = definitions.families[&FontFamily::Proportional].clone();
+    let bold = FontFamily::Name(BOLD_FAMILY.into());
+    definitions.families.insert(bold.clone(), regular);
+    if let Some(font) = &fonts.bold {
+        definitions
+            .font_data
+            .insert(BOLD_FONT.to_owned(), Arc::clone(font));
+        prepend(&mut definitions, bold, BOLD_FONT);
     }
     ctx.set_fonts(definitions);
 }
@@ -73,6 +85,12 @@ fn ui_font_candidates() -> Vec<PathBuf> {
     windows_fonts(&["segoeui.ttf"])
 }
 
+/// Segoe UI Semibold, else Segoe UI Bold.
+#[cfg(windows)]
+fn bold_font_candidates() -> Vec<PathBuf> {
+    windows_fonts(&["seguisb.ttf", "segoeuib.ttf"])
+}
+
 /// Cascadia Mono (Windows 11), else Consolas.
 #[cfg(windows)]
 fn mono_font_candidates() -> Vec<PathBuf> {
@@ -84,6 +102,12 @@ fn mono_font_candidates() -> Vec<PathBuf> {
 #[cfg(not(windows))]
 fn ui_font_candidates() -> Vec<PathBuf> {
     fontconfig_match("sans-serif").into_iter().collect()
+}
+
+/// The bold variant of the desktop's sans-serif font.
+#[cfg(not(windows))]
+fn bold_font_candidates() -> Vec<PathBuf> {
+    fontconfig_match("sans-serif:bold").into_iter().collect()
 }
 
 /// The desktop's monospace font as configured in fontconfig.

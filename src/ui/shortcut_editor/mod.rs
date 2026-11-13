@@ -7,17 +7,20 @@ mod recorder;
 use cheatbox::core::{KeySpec, Os, normalise_keys};
 use std::time::Instant;
 
-use egui::{
-    Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, TextEdit, TextStyle, Ui, vec2,
-};
+use egui::{Align, Frame, Id, Layout, RichText, Sense, Stroke, TextEdit, TextStyle, Ui, vec2};
 use winit::event::{KeyEvent, Modifiers};
 
 use super::popup::key_spec_caps;
+use super::theme;
 use recorder::Recorder;
 
 /// Id of the capture control; fixed, so the focus survives layout changes.
 const CAPTURE_ID: &str = "shortcut_editor_capture";
 const TEXT_ID: &str = "shortcut_editor_text";
+/// Width of the outline of the capture control while it records.
+const RECORDING_STROKE_WIDTH: f32 = 1.5;
+/// Diameter of the recording indicator.
+const RECORDING_DOT_SIZE: f32 = theme::M;
 
 /// State of the shortcut editor.
 pub struct ShortcutEditor {
@@ -177,17 +180,17 @@ impl ShortcutEditor {
     fn capture_ui(&mut self, ui: &mut Ui, os: Os) {
         let recording = self.is_recording();
         let paused = self.focused && self.recorder.is_paused();
-        let visuals = ui.visuals().clone();
+        let palette = theme::palette(ui);
         let stroke = if recording {
-            Stroke::new(1.5, visuals.error_fg_color)
+            Stroke::new(RECORDING_STROKE_WIDTH, palette.danger)
         } else {
-            visuals.widgets.inactive.bg_stroke
+            Stroke::new(1.0, palette.border)
         };
         let frame = Frame::new()
-            .fill(visuals.extreme_bg_color)
+            .fill(palette.field)
             .stroke(stroke)
-            .corner_radius(4)
-            .inner_margin(Margin::symmetric(8, 6))
+            .corner_radius(theme::RADIUS_SMALL)
+            .inner_margin(theme::margin(theme::M, theme::S))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -205,15 +208,15 @@ impl ShortcutEditor {
                     }
                     if recording {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new("Recording")
-                                    .small()
-                                    .color(visuals.error_fg_color),
+                            ui.label(RichText::new("Recording").small().color(palette.danger));
+                            ui.add_space(theme::S);
+                            let size = vec2(RECORDING_DOT_SIZE, RECORDING_DOT_SIZE);
+                            let (dot, _) = ui.allocate_exact_size(size, Sense::hover());
+                            ui.painter().circle_filled(
+                                dot.center(),
+                                RECORDING_DOT_SIZE / 2.0,
+                                palette.danger,
                             );
-                            ui.add_space(4.0);
-                            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                            ui.painter()
-                                .circle_filled(dot.center(), 4.0, visuals.error_fg_color);
                         });
                     }
                 });
@@ -275,7 +278,7 @@ impl ShortcutEditor {
             ui.label(
                 RichText::new(error)
                     .small()
-                    .color(ui.visuals().error_fg_color),
+                    .color(theme::palette(ui).danger),
             );
         }
     }

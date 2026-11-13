@@ -7,8 +7,8 @@ use cheatbox::core::{
 };
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Color32, Frame, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea, Sense,
-    TextEdit, TextStyle, Ui,
+    Align, Color32, CornerRadius, Frame, Key, Label, Layout, Modifiers, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui,
 };
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
@@ -19,6 +19,7 @@ use super::display::{
     group_entries, key_tokens, move_selection, search_entries, split_placeholders,
 };
 use super::edit_window::EditRequest;
+use super::theme;
 
 const TITLE: &str = "Cheatbox";
 /// Logical size of the popup.
@@ -309,29 +310,33 @@ impl Popup {
             self.scroll_to_selected = true;
         }
 
-        egui::Panel::top("search").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if let Some(context) = self.context {
-                    context_chip(ui, &self.environments[context].name);
-                }
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.search)
-                        .hint_text("Search")
-                        .desired_width(f32::INFINITY),
-                );
-                if response.changed() {
-                    self.query = Query::new(&self.search);
-                    self.selected = 0;
-                    self.refresh();
-                    self.scroll_to_selected = true;
-                }
-                if std::mem::take(&mut self.focus_search) {
-                    response.request_focus();
-                }
+        let window_rect = ui.max_rect();
+        let panel_frame = Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(theme::margin(theme::M, theme::M));
+        egui::Panel::top("search")
+            .frame(panel_frame)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(context) = self.context {
+                        context_chip(ui, &self.environments[context].name);
+                    }
+                    let response = ui.add(
+                        TextEdit::singleline(&mut self.search)
+                            .hint_text("Search")
+                            .desired_width(f32::INFINITY),
+                    );
+                    if response.changed() {
+                        self.query = Query::new(&self.search);
+                        self.selected = 0;
+                        self.refresh();
+                        self.scroll_to_selected = true;
+                    }
+                    if std::mem::take(&mut self.focus_search) {
+                        response.request_focus();
+                    }
+                });
             });
-            ui.add_space(2.0);
-        });
 
         let errors: Vec<&String> = self
             .fixed_errors
@@ -340,30 +345,41 @@ impl Popup {
             .chain(&self.action_error)
             .collect();
         if !errors.is_empty() {
-            egui::Panel::bottom("errors").show(ui, |ui| {
+            egui::Panel::bottom("errors")
+                .frame(panel_frame)
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .max_height(ERROR_AREA_HEIGHT)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            let color = ui.visuals().error_fg_color;
+                            for line in errors {
+                                ui.label(RichText::new(line).small().color(color));
+                            }
+                        });
+                });
+        }
+
+        egui::CentralPanel::default_margins()
+            .frame(panel_frame)
+            .show(ui, |ui| {
                 ScrollArea::vertical()
-                    .max_height(ERROR_AREA_HEIGHT)
-                    .auto_shrink([false, true])
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let color = ui.visuals().error_fg_color;
-                        for line in errors {
-                            ui.label(RichText::new(line).small().color(color));
+                        if self.query.is_empty() {
+                            self.grouped_list(ui);
+                        } else {
+                            self.result_list(ui);
                         }
                     });
             });
-        }
-
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if self.query.is_empty() {
-                        self.grouped_list(ui);
-                    } else {
-                        self.result_list(ui);
-                    }
-                });
-        });
+        // The window is borderless; its edge separates it from what is behind it.
+        ui.painter().rect_stroke(
+            window_rect,
+            0.0,
+            Stroke::new(1.0, theme::palette(ui).border),
+            StrokeKind::Inside,
+        );
         self.scroll_to_selected = false;
         PopupAction::None
     }
@@ -374,7 +390,7 @@ impl Popup {
             ui.label(RichText::new("No entries").weak());
             return;
         }
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = theme::XS;
         for group_index in 0..self.list.groups.len() {
             let group = &self.list.groups[group_index];
             let environment = &self.environments[group.environment];
@@ -383,8 +399,13 @@ impl Popup {
                 None => environment.name.clone(),
             };
             let entries = group.entries.clone();
-            ui.add_space(6.0);
-            ui.label(RichText::new(header).small().weak());
+            if group_index > 0 {
+                ui.add_space(theme::L);
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(theme::M);
+                ui.label(RichText::new(header).text_style(theme::group()));
+            });
             for index in entries {
                 self.row(ui, index, false);
             }
@@ -397,8 +418,7 @@ impl Popup {
             ui.label(RichText::new("No matches").weak());
             return;
         }
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.y = theme::XS;
         for index in 0..self.shown.len() {
             self.row(ui, index, true);
         }
@@ -429,17 +449,18 @@ impl Popup {
 
 /// The active context in front of the search field.
 fn context_chip(ui: &mut Ui, name: &str) {
-    let visuals = ui.visuals().clone();
+    let palette = theme::palette(ui);
     Frame::new()
-        .fill(visuals.selection.bg_fill)
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(8, 2))
+        .fill(palette.accent)
+        .corner_radius(theme::RADIUS_PILL)
+        .inner_margin(theme::margin(theme::M, theme::XS))
         .show(ui, |ui| {
-            ui.label(RichText::new(name).color(visuals.selection.stroke.color));
+            ui.label(RichText::new(name).color(palette.on_accent));
         });
 }
 
-/// One row: name, then key caps or the command, then the muted `location`, if given.
+/// One row: name, then key caps or the command, then the muted `location`, if
+/// given. All text of the selected row is in the selection's text colour.
 fn entry_row(
     ui: &mut Ui,
     environments: &[Environment],
@@ -448,17 +469,23 @@ fn entry_row(
     location: Option<&str>,
     os: Os,
 ) -> egui::Response {
+    let palette = theme::palette(ui);
     let fill = if selected {
-        ui.visuals().selection.bg_fill
+        palette.selection
     } else {
         Color32::TRANSPARENT
     };
     Frame::new()
         .fill(fill)
-        .corner_radius(4)
-        .inner_margin(Margin::symmetric(6, 3))
+        .corner_radius(theme::RADIUS_SMALL)
+        .inner_margin(theme::margin(theme::M, theme::S))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if selected {
+                let visuals = ui.visuals_mut();
+                visuals.override_text_color = Some(palette.on_selection);
+                visuals.weak_text_color = Some(palette.on_selection);
+            }
             ui.horizontal(|ui| {
                 let height = ui.spacing().interact_size.y;
                 let spacing = ui.spacing().item_spacing.x;
@@ -513,20 +540,21 @@ fn key_caps(ui: &mut Ui, keys: &str, os: Os) {
     }
 }
 
-/// Parsed keys as key caps with plain-text separators.
+/// Parsed keys as key caps with plain-text separators. Key caps keep their own
+/// colours, also in a selected row.
 pub(super) fn key_spec_caps(ui: &mut Ui, spec: &KeySpec, os: Os) {
     ui.spacing_mut().item_spacing.x = 0.0;
-    let visuals = ui.visuals().clone();
+    let palette = theme::palette(ui);
     for token in key_tokens(spec, os) {
         match token {
             KeyToken::Cap(label) => {
                 Frame::new()
-                    .fill(visuals.extreme_bg_color)
-                    .stroke(visuals.widgets.noninteractive.bg_stroke)
-                    .corner_radius(3)
-                    .inner_margin(Margin::symmetric(5, 0))
+                    .fill(palette.field)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
+                    .inner_margin(theme::margin(theme::S, theme::XS))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(label).monospace());
+                        ui.label(RichText::new(label).monospace().color(palette.text));
                     });
             }
             KeyToken::Separator(separator) => {
@@ -536,11 +564,15 @@ pub(super) fn key_spec_caps(ui: &mut Ui, spec: &KeySpec, os: Os) {
     }
 }
 
-/// A command in monospace with highlighted placeholders.
+/// A command in monospace with highlighted placeholders; in a selected row,
+/// whose text colour is overridden, placeholders are not highlighted.
 fn command_text(ui: &mut Ui, command: &str) {
     let font_id = TextStyle::Monospace.resolve(ui.style());
     let text_color = ui.visuals().text_color();
-    let placeholder_color = ui.visuals().warn_fg_color;
+    let placeholder_color = ui
+        .visuals()
+        .override_text_color
+        .unwrap_or(theme::palette(ui).highlight);
     let mut job = LayoutJob::default();
     for segment in split_placeholders(command) {
         let (text, color) = match segment {

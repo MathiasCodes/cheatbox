@@ -8,6 +8,7 @@ mod fonts;
 mod gl_window;
 mod popup;
 mod shortcut_editor;
+mod theme;
 
 use cheatbox::core::{Config, LoadError};
 use winit::event_loop::EventLoop;
