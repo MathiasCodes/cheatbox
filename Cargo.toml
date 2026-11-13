@@ -21,3 +21,6 @@ tempfile = "3.27.0"
 
 [package.metadata]
 version_display = true
+
+[workspace]
+members = [".", "tools/migrate"]

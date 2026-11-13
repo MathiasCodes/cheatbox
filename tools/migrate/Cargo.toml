@@ -1,0 +1,19 @@
+[package]
+name = "cheatbox-migrate"
+version = "0.1.0"
+edition = "2021"
+description = "One-off migration of Cheatbox data from the Go/Wails YAML format to TOML"
+publish = false
+
+[[bin]]
+name = "cheatbox-migrate"
+path = "src/main.rs"
+
+[dependencies]
+cheatbox-rust = { path = "../.." }
+serde = { version = "1.0", features = ["derive"] }
+serde-saphyr = "0.0.6"
+toml_edit = "0.25"
+
+[dev-dependencies]
+tempfile = "3.27.0"
