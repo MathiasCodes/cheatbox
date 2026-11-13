@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Window, WindowId};
@@ -257,6 +258,7 @@ impl App {
         if let (Some(edit), Some(id)) = (self.edit.as_mut(), self.edit_window) {
             // With unsaved changes, the edit window asks before opening.
             edit.open(request);
+            self.place_edit_over_popup(id);
             if let Some(managed) = self.windows.get(&id) {
                 show_window(managed.egui.window());
                 managed.egui.window().request_redraw();
@@ -270,6 +272,7 @@ impl App {
         match self.create_window(event_loop, WindowKind::Edit) {
             Ok(id) => {
                 self.edit_window = Some(id);
+                self.place_edit_over_popup(id);
                 // The window is shown after its first frame, which is painted right
                 // away: Windows sends no WM_PAINT to a hidden window.
                 self.redraw(event_loop, id);
@@ -281,6 +284,26 @@ impl App {
                 self.request_popup_redraw();
             }
         }
+    }
+
+    /// Centres the edit window `id` on the popup, so it appears where the popup
+    /// was. Without window positions (Wayland) the window manager places it.
+    fn place_edit_over_popup(&self, id: WindowId) {
+        let (Some(popup), Some(edit)) = (self.popup_os_window(), self.windows.get(&id)) else {
+            return;
+        };
+        let edit = edit.egui.window();
+        let Ok(popup_position) = popup.outer_position() else {
+            return;
+        };
+        let (popup_size, edit_size) = (popup.outer_size(), edit.outer_size());
+        let centre = |position: i32, popup: u32, edit: u32| {
+            position + (i64::from(popup) - i64::from(edit)).div_euclid(2) as i32
+        };
+        edit.set_outer_position(PhysicalPosition::new(
+            centre(popup_position.x, popup_size.width, edit_size.width),
+            centre(popup_position.y, popup_size.height, edit_size.height),
+        ));
     }
 
     fn redraw_edit(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {

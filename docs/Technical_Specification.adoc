@@ -127,7 +127,9 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
   Its title is "Cheatbox – Edit" for an existing entry and "Cheatbox – New entry" for a new one.
 * It is created when it is first needed and destroyed when it is closed; at most one edit window exists.
   Opening another entry while it has unsaved changes asks whether to discard them.
+* It is centred on the popup, so it appears where the popup was; on Wayland the window manager places it.
 * It is shown after its first frame has been painted and then gets the focus; on Windows `SetForegroundWindow` is called in addition to winit's `focus_window`.
+  The first frame is painted right after the window is created, because Windows sends no `WM_PAINT` to a hidden window.
   The popup is hidden as soon as the edit window is shown, so the focus moves directly from one to the other.
 * The environment field accepts an existing environment (chosen from a list or typed, compared case-insensitively) or a new name; for a new name the window shows the file name it will be saved as.
 * The category field offers the categories of the chosen environment and accepts free text.
