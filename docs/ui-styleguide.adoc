@@ -10,8 +10,8 @@ Cheatbox is the reference implementation; the rules are written so that they app
 
 The style guide does not prescribe the language of the user interface; examples are in English.
 
-This version covers design tokens, the theme, widgets and window types.
-Interaction, feedback, platform integration and code patterns are to be added.
+This version covers design tokens, the theme, widgets, window types and interaction.
+Feedback, platform integration and code patterns are to be added.
 
 == Principles
 
@@ -471,3 +471,80 @@ Dialogs are egui modals inside a window, not operating system windows.
   Sizes and minimum sizes are named constants in logical pixels.
 * The title bar follows the system's light or dark mode; egui leaves it to the operating system.
 * On Linux, every kind of window has its own Wayland app id, so that window rules can tell them apart.
+
+[[interaction]]
+== Interaction
+
+=== Keyboard
+
+* Every action can be reached with the keyboard; the tab order follows the visual order.
+* When a window opens, the focus is in its first useful field, such as the search field of a launcher popup.
+* After an action, the focus is where the user continues; after duplicating an entry, for example, in its name.
+* A button with a keyboard shortcut names it in its tooltip, for example "Save (Ctrl+S)".
+
+[cols="1,3"]
+|===
+|Key |Effect
+
+|`Esc`
+|Closes the topmost layer: first an open list, menu or list of suggestions, then a dialog, then a popup or secondary window.
+In a main window it does nothing else.
+In a field that applies its value immediately, it discards the input instead.
+
+|`Enter`
+|In a single-line field: takes the input.
+In a list: the default action of the selected row.
+In a confirmation dialog: cancels.
+
+|`↑`, `↓`, `Page Up`, `Page Down`
+|Move the selection in a list; the selected row stays visible.
+
+|`Ctrl+S`
+|Saves, in a window that saves explicitly.
+|===
+
+Application shortcuts use `Ctrl` (egui's `COMMAND`) and follow the platform's conventions, such as `Ctrl+N` for a new item and `Ctrl+E` for editing the selected one.
+
+=== Editing models
+
+A window uses exactly one of two editing models, never a mix.
+
+[cols="1,3"]
+|===
+|Model |Behaviour
+
+|Explicit save
+|A "Save" button and `Ctrl+S` write the changes.
+Closing the window with unsaved changes asks first.
+Example: Cheatbox's edit window.
+
+|Immediate apply
+|Checkboxes and radio buttons take effect at once; a text field applies its value when it loses the focus or on `Enter`, and `Esc` discards the input.
+There is no "Save" button; the status line reports what was applied.
+Example: the Serilog Editor.
+|===
+
+=== Mouse and pointer
+
+* Interactive elements respond to the pointer by their hover state.
+* The text cursor appears over text fields only: labels cannot be selected (`selectable_labels` is off, set by `theme::apply`).
+  Over remote desktop connections, the inverted Windows text cursor is sometimes not shown at all.
+* A click selects a list row; a double click triggers its default action, like `Enter`.
+* An application that accepts dropped files accepts them anywhere in the window.
+
+=== Disabled controls
+
+* A control that does not apply at the moment is disabled, not hidden, and its tooltip says why.
+* Fields that depend on a choice are exchanged instead, such as the keys of a shortcut and the command of a command entry.
+
+=== Tooltips
+
+* A tooltip is required where the label does not say everything:
+** on buttons that show an icon only;
+** on controls with a keyboard shortcut;
+** on disabled controls, saying why;
+** on technical terms.
+* An application may add tooltips beyond these, for example for users who know them from a predecessor.
+* Tooltips are shown on disabled controls as well.
+* Tooltips appear after egui's default delay.
+  An application may shorten it for a reason, such as the Serilog Editor, which shows them at once like its C# predecessor.
