@@ -316,8 +316,9 @@ fn split_compact(token: &str) -> Option<(Vec<Modifier>, &str)> {
     Some((modifiers, key))
 }
 
-/// Canonical name of a key; unknown names are kept verbatim.
-fn canonical_key(key: &str) -> String {
+/// Canonical name of a key (`a` becomes `A`, `Escape` becomes `Esc`, `Left`
+/// becomes `←`); unknown names are kept verbatim.
+pub fn canonical_key(key: &str) -> String {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
         let mut upper = c.to_uppercase();

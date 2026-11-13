@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 toml = "1.2.1"
+toml_edit = "0.25"
 dirs = "6.0"
 # Versions match egui 0.37 and its pure_glow example; no eframe, no wgpu.
 # egui has no default features; without `default_fonts` all text renders as boxes.

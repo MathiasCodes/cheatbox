@@ -1,4 +1,5 @@
-//! Data model, loading and naming of data files, key notation, search and configuration.
+//! Data model, loading, writing and naming of data files, key notation, search and
+//! configuration.
 //! Free of GUI dependencies.
 
 pub mod config;
@@ -7,10 +8,15 @@ pub mod keys;
 pub mod load;
 pub mod model;
 pub mod search;
+pub mod write;
 
 pub use config::Config;
 pub use files::file_name_for_environment;
-pub use keys::{Combination, KeyError, KeySpec, Modifier, Sequence, normalise_keys};
+pub use keys::{Combination, KeyError, KeySpec, Modifier, Sequence, canonical_key, normalise_keys};
 pub use load::{DataDirError, LoadError, LoadResult, load_dir};
 pub use model::{Command, Detect, Environment, Os, Shortcut};
 pub use search::{Field, Query, Searcher, command_fields, rank, shortcut_fields};
+pub use write::{
+    EntryKind, EntryLocation, EntryValues, Target, WriteError, create_environment, delete_entry,
+    insert_entry, save_entry, update_entry,
+};

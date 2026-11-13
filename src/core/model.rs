@@ -13,6 +13,14 @@ pub enum Os {
 }
 
 impl Os {
+    /// Name used in data files.
+    pub fn name(self) -> &'static str {
+        match self {
+            Os::Windows => "windows",
+            Os::Linux => "linux",
+        }
+    }
+
     /// The operating system Cheatbox is running on; everything except Windows counts as Linux.
     pub fn current() -> Os {
         if cfg!(windows) {
