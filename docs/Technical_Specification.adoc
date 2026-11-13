@@ -516,12 +516,14 @@ The Go/Wails implementation stores one YAML file per entry in `Commands/` and `S
 A one-off migration program converts this data:
 
 * Entries are grouped by `environment`; each group becomes one TOML file.
-* Within a file, entries are ordered by category and name.
-* For shortcuts, `command` becomes `keys`.
+* Within a file, entries are ordered by category and name, case-insensitively, with umlauts sorted as their base letters.
+* For shortcuts, `command` becomes `keys`, written in the canonical <<key-notation,key notation>>.
+* Known applications (Firefox, Visual Studio Code, Teams, WezTerm, Kitty) get a `detect` section.
 * `id`, `type` and `modified` are dropped.
 * `tags` become `keywords`.
 * The sample entries from the old agent instructions (`docker-ps.yaml`, `npm-install.yaml`, `vscode-format.yaml`) are not migrated.
 
+The program `cheatbox-migrate` (workspace member `tools/migrate`) writes into an empty target directory and checks the result with the regular loader.
 The result is reviewed as a Git diff in the data repository before the old files are deleted.
 
 == Deferred
