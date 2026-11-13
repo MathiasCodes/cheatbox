@@ -1,0 +1,252 @@
+= Desktop UI Style Guide
+:toc:
+:toclevels: 2
+
+== Purpose
+
+This style guide describes the look of Rust desktop applications with an egui user interface on Windows 11 and KDE Plasma.
+Cheatbox is the reference implementation; the rules are written so that they apply to other applications of the same kind.
+
+This version covers design tokens and the theme.
+Widgets, window types, interaction, feedback, platform integration and code patterns are to be added.
+
+== Principles
+
+* User interface code contains no literal values for spacing, sizes, corner radii, font sizes or colours; it uses the tokens of the theme module.
+* Every colour has exactly one meaning.
+  A colour is never reused for something else because it happens to look right.
+* The application follows the system's light or dark mode; every colour token has a value for both.
+* Text meets a contrast ratio of at least 4.5:1 against its background (WCAG 2.1 AA), including muted text.
+
+[[theme-module]]
+== Theme module
+
+The tokens live in one module, `src/ui/theme.rs`, which depends on egui only, so that it can be copied into another application.
+A separate crate is considered once a second application uses it.
+
+* `theme::apply` is called once for every egui context, next to the installation of the system fonts.
+  It writes the tokens into egui's style for both the light and the dark variant.
+* Code that needs a colour role egui does not know reads it from `theme::palette`, which returns the palette matching `Visuals::dark_mode`.
+* Layout values that belong to one window, such as its size or the width of a column, stay named constants in that window's module.
+  They are not tokens, but they follow the spacing scale where possible.
+
+== Spacing
+
+Spacing follows a 4 px grid; all values are logical pixels.
+
+[cols="1,1,4"]
+|===
+|Token |Value |Use
+
+|`XS`
+|2
+|Gap between rows of a dense list.
+
+|`S`
+|4
+|Vertical padding of list rows and buttons; gap between related elements, such as a field and its hint.
+
+|`M`
+|8
+|Horizontal padding of list rows, buttons and frames; horizontal gap between elements in a row.
+
+|`L`
+|12
+|Gap between form fields; gap before a group heading.
+
+|`XL`
+|16
+|Margin of windows and panels.
+|===
+
+Sizes:
+
+[cols="1,1,4"]
+|===
+|Token |Value |Use
+
+|`CONTROL_HEIGHT`
+|24
+|Minimum height of buttons, text fields and list rows.
+|===
+
+egui's own spacing is set from these tokens: `item_spacing` is `M` × `S`, `button_padding` is `M` × `S` and the height of `interact_size` is `CONTROL_HEIGHT`.
+
+== Corner radii
+
+[cols="1,1,4"]
+|===
+|Token |Value |Use
+
+|`RADIUS_SMALL`
+|4
+|Controls: buttons, text fields, list rows, key caps.
+
+|`RADIUS_LARGE`
+|8
+|Surfaces above other content: borderless popup windows, menus, modal dialogs.
+|===
+
+Chips are pills: their radius is half their height.
+
+== Typography
+
+Both windows use the system fonts: Segoe UI and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif` and `monospace` on Linux.
+
+[cols="1,1,4"]
+|===
+|Text style |Size |Use
+
+|`Body`, `Button`
+|14
+|Normal text, list rows, field contents, buttons.
+
+|`Monospace`
+|13
+|Commands, key caps, key notation.
+
+|`Small`
+|12
+|Hints below fields, secondary information in list rows.
+
+|`Group` (custom)
+|12, strong, `text` colour
+|Headings of groups in lists and of form sections.
+
+|`Heading`
+|18
+|Window or page headings, if any.
+|===
+
+* Hierarchy comes from weight and colour, not from size alone.
+  A heading is never weaker than the content below it.
+* Muted text uses the `text_muted` colour, never a further reduced size or opacity.
+
+[[colours]]
+== Colours
+
+The accent is a fixed blue; the system accent colour is not used.
+
+[cols="2,1,1,4"]
+|===
+|Role |Dark |Light |Use
+
+|`surface`
+|`#202020`
+|`#F3F3F3`
+|Background of windows and panels.
+
+|`field`
+|`#2B2B2B`
+|`#FFFFFF`
+|Background of text fields, buttons, key caps and other controls.
+
+|`field_hover`
+|`#323232`
+|`#F9F9F9`
+|Background of a control under the pointer.
+
+|`border`
+|`#3D3D3D`
+|`#C8C8C8`
+|Outlines of controls, separators, the edge of borderless windows.
+
+|`text`
+|`#E6E6E6`
+|`#1A1A1A`
+|Normal text.
+
+|`text_muted`
+|`#A6A6A6`
+|`#5E5E5E`
+|Secondary text: hints, group context, placeholders of empty fields.
+
+|`accent`
+|`#2F6FB3`
+|`#0F6CBD`
+|Selection, keyboard focus, the primary button, chips.
+
+|`on_accent`
+|`#FFFFFF`
+|`#FFFFFF`
+|Text and icons on `accent`.
+
+|`danger`
+|`#FF8A80`
+|`#C42B1C`
+|Errors, destructive actions, the recording indicator.
+
+|`highlight`
+|`#F0B04A`
+|`#995C00`
+|Highlighted parts of content, such as placeholders in commands.
+|===
+
+Contrast ratios of the text colours (WCAG 2.1), against `surface` and `field`:
+
+[cols="2,1,1"]
+|===
+|Pair |Dark |Light
+
+|`text`
+|13.1 / 11.3
+|15.7 / 17.4
+
+|`text_muted`
+|6.7 / 5.8
+|5.8 / 6.5
+
+|`danger`
+|7.1 / 6.2
+|5.1 / 5.7
+
+|`highlight`
+|8.6 / 7.4
+|4.9 / 5.4
+
+|`on_accent` on `accent`
+|5.2
+|5.4
+|===
+
+`accent` reaches 3.1:1 (dark) and 4.9:1 (light) against `surface`, enough for focus outlines (WCAG 2.1 non-text contrast, 3:1).
+`border` is decorative and has no contrast requirement; a control must not be recognisable by its border alone.
+
+=== Mapping to egui
+
+`theme::apply` writes the roles into egui's `Visuals` (egui 0.37):
+
+[cols="1,3"]
+|===
+|Role |`Visuals` fields
+
+|`surface`
+|`panel_fill`, `window_fill`, `faint_bg_color`
+
+|`field`
+|`extreme_bg_color`, `text_edit_bg_color`, `code_bg_color`, fill of inactive widgets
+
+|`field_hover`
+|Fill of hovered and active widgets
+
+|`border`
+|`window_stroke`, stroke of non-interactive and inactive widgets
+
+|`text`
+|Text colour of all widget states
+
+|`text_muted`
+|`weak_text_color`
+
+|`accent`
+|`selection.bg_fill`, `hyperlink_color`, stroke of hovered and focused widgets
+
+|`on_accent`
+|`selection.stroke`
+
+|`danger`
+|`error_fg_color`
+|===
+
+`highlight` has no counterpart in egui and is read from `theme::palette`.
+egui's `warn_fg_color` is not used by the application.
