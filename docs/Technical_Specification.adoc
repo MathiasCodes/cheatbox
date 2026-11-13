@@ -349,9 +349,12 @@ Entries that differ between operating systems exist once per operating system, e
 === Validation
 
 * Unknown fields are errors, so typing mistakes are not silently ignored.
-* Duplicate environment names are errors.
+* Empty names and `keys` values that do not follow the <<key-notation,key notation>> are errors.
+* Duplicate environment names are errors; names are compared case-insensitively.
+  Files are read in file name order (case-insensitive), and the file read later is skipped.
 * A file with errors is skipped; all other files are loaded.
 * Errors are shown in the user interface with file name and line.
+* Environments are listed in file name order; entries keep the order of their file.
 
 [[key-notation]]
 === Key notation
@@ -377,6 +380,18 @@ Entries that differ between operating systems exist once per operating system, e
 * All separators contain spaces, so `+`, `,` and `/` remain usable as keys (`Ü, +`).
 * Modifiers are `Ctrl`, `Alt`, `AltGr`, `Shift` and `Super`.
   `Super` is displayed as `Win` on Windows and `Meta` on KDE.
+* The last key of a combination is always the key itself, even if it is a modifier (`Ctrl` alone, `Ctrl + Shift`).
+* Key names are free text; a separator character directly after a separator is a key (`Ctrl + +`, `,, A`).
+
+*Canonical form*:
+Reading is lenient, and the canonical form is used whenever Cheatbox writes keys.
+
+* Modifiers are written in the fixed order `Ctrl`, `Alt`, `AltGr`, `Shift`, `Super`; `Control`, `AltGraph`, `Win` and `Meta` are accepted as aliases.
+* Single letters, including umlauts, are written in upper case.
+* Arrow keys are written as `←`, `→`, `↑`, `↓`; `Left`, `ArrowLeft` and so on are accepted.
+* Named keys are written as `Esc`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown` and `F1` to `F24`; common aliases such as `Escape`, `Return`, `Del` or `PgUp` are accepted, and names are case-insensitive.
+* A combination written without spaces, such as `Shift+Alt+F`, is accepted when all parts but the last are modifiers.
+* The same modifier twice in one combination, a non-modifier before the last key and a missing key next to a separator are errors.
 
 [[writing-files]]
 === Writing data files
