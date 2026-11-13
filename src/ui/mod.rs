@@ -9,6 +9,7 @@ mod gl_window;
 mod popup;
 mod shortcut_editor;
 mod theme;
+mod widgets;
 
 use cheatbox::core::{Config, LoadError};
 use winit::event_loop::EventLoop;

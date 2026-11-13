@@ -12,7 +12,7 @@ use winit::event::{KeyEvent, Modifiers as WinitModifiers};
 use winit::window::{Window, WindowAttributes};
 
 use super::shortcut_editor::ShortcutEditor;
-use super::theme;
+use super::{theme, widgets};
 
 /// Wayland app id; differs from the popup's, so window rules for the popup do
 /// not apply to the edit window.
@@ -23,10 +23,7 @@ const TITLE_NEW: &str = "Cheatbox – New entry";
 /// Logical size of the window.
 const SIZE: LogicalSize<f64> = LogicalSize::new(600.0, 700.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 360.0);
-/// Width of text fields with a choice button next to them.
-const COMBO_FIELD_WIDTH: f32 = 300.0;
-/// Maximum height of the menu of a choice button.
-const CHOICE_MENU_HEIGHT: f32 = 240.0;
+const REQUIRED: &str = "Required";
 
 /// What to open in the edit window.
 pub struct EditRequest {
@@ -69,6 +66,24 @@ struct Form {
     command: String,
 }
 
+/// A field a validation error refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Environment,
+    Name,
+    Keys,
+    Command,
+}
+
+/// Why an entry was not saved.
+#[derive(Debug, PartialEq, Eq)]
+enum SaveError {
+    /// Fields are missing or invalid.
+    Fields(Vec<(Field, String)>),
+    /// The data file could not be written.
+    Write(String),
+}
+
 /// A pending confirmation.
 enum Confirm {
     Delete,
@@ -87,8 +102,15 @@ pub struct EditWindow {
     keys: ShortcutEditor,
     /// Form and keys as opened, for detecting unsaved changes.
     initial: (Form, String),
+    /// Validation errors, shown at their fields until the field changes.
+    field_errors: Vec<(Field, String)>,
+    /// The keys when the validation errors were found.
+    keys_at_validation: String,
+    /// An error of the last save or delete that belongs to no field.
     error: Option<String>,
     confirm: Option<Confirm>,
+    /// A list of suggestions was open in the last frame; `Esc` closes it.
+    suggestions_open: bool,
     focus_name: bool,
 }
 
@@ -112,8 +134,11 @@ impl EditWindow {
             initial: (form.clone(), String::new()),
             form,
             keys: ShortcutEditor::new(""),
+            field_errors: Vec::new(),
+            keys_at_validation: String::new(),
             error: None,
             confirm: None,
+            suggestions_open: false,
             focus_name: true,
         };
         window.load(request);
@@ -243,6 +268,7 @@ impl EditWindow {
         };
         self.keys = ShortcutEditor::new(keys);
         self.initial = (self.form.clone(), self.keys.snapshot());
+        self.field_errors.clear();
         self.error = None;
         self.confirm = None;
         self.focus_name = true;
@@ -265,8 +291,10 @@ impl EditWindow {
         if save_key {
             action = self.save();
         }
-        // `Esc` acts like Close, unless it closes a confirmation or a drop-down.
+        // `Esc` acts like Close, unless it closes a confirmation, a drop-down or
+        // a list of suggestions.
         let close_key = self.confirm.is_none()
+            && !self.suggestions_open
             && !egui::Popup::is_any_open(ui.ctx())
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if close_key && self.request_close() {
@@ -294,19 +322,14 @@ impl EditWindow {
         action
     }
 
-    /// The error, if any, and the buttons; Save is the primary action.
+    /// The error of the last save or delete, if any, and the buttons: those
+    /// acting on the entry on the left, those closing the window on the right.
     fn buttons(&mut self, ui: &mut Ui, action: &mut EditAction) {
-        let palette = theme::palette(ui);
         if let Some(error) = &self.error {
-            ui.label(RichText::new(error).color(palette.danger));
+            ui.label(RichText::new(error).color(theme::palette(ui).danger));
         }
         ui.horizontal(|ui| {
             let existing = self.original.is_some();
-            let save =
-                Button::new(RichText::new("Save").color(palette.on_accent)).fill(palette.accent);
-            if ui.add(save).on_hover_text("Ctrl+S").clicked() {
-                *action = self.save();
-            }
             if ui
                 .add_enabled(existing, Button::new("Duplicate"))
                 .on_hover_text("Continue with a new entry with the same values")
@@ -315,7 +338,7 @@ impl EditWindow {
                 self.duplicate();
             }
             if ui
-                .add_enabled(existing, danger_button(ui, "Delete"))
+                .add_enabled(existing, widgets::danger_button(ui, "Delete"))
                 .clicked()
             {
                 self.confirm = Some(Confirm::Delete);
@@ -324,102 +347,149 @@ impl EditWindow {
                 if ui.button("Close").clicked() && self.request_close() {
                     *action = EditAction::Close;
                 }
+                let save = widgets::primary_button(ui, "Save");
+                if ui.add(save).on_hover_text("Ctrl+S").clicked() {
+                    *action = self.save();
+                }
             });
         });
     }
 
     fn fields(&mut self, ui: &mut Ui) {
         let existing = self.original.is_some();
-
-        field_label(ui, "Environment");
-        ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.form.environment)
-                    .hint_text("Existing or new environment")
-                    .desired_width(COMBO_FIELD_WIDTH),
-            );
-            let names: Vec<&str> = self.environments.iter().map(|e| e.name.as_str()).collect();
-            choice_menu(ui, "environment_choice", &names, &mut self.form.environment);
-        });
-        let name = self.form.environment.trim();
-        if !name.is_empty() && self.environment().is_none() {
-            ui.label(
-                RichText::new(format!(
-                    "New environment, saved as {}",
-                    file_name_for_environment(name)
-                ))
-                .small()
-                .weak(),
-            );
+        let keys = self.keys.snapshot();
+        if keys != self.keys_at_validation {
+            self.clear_error(Field::Keys);
         }
 
-        field_label(ui, "Type");
-        ui.add_enabled_ui(!existing, |ui| {
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.form.kind, EntryKind::Shortcut, "Shortcut");
-                ui.radio_value(&mut self.form.kind, EntryKind::Command, "Command");
+        let name = self.form.environment.trim();
+        let new_environment = (!name.is_empty() && self.environment().is_none()).then(|| {
+            format!(
+                "New environment, saved as {}",
+                file_name_for_environment(name)
+            )
+        });
+        let names: Vec<&str> = self.environments.iter().map(|e| e.name.as_str()).collect();
+        let error = error_of(&self.field_errors, Field::Environment);
+        let (changed, environments_open) = widgets::form_field(
+            ui,
+            "Environment",
+            new_environment.as_deref(),
+            error,
+            |ui, label| {
+                let field = widgets::suggestion_field(
+                    ui,
+                    Id::unique("environment"),
+                    &mut self.form.environment,
+                    &names,
+                    "Existing or new environment",
+                );
+                (field.response.labelled_by(label).changed(), field.is_open)
+            },
+        );
+        if changed {
+            self.clear_error(Field::Environment);
+        }
+
+        widgets::form_field(ui, "Type", None, None, |ui, _| {
+            ui.add_enabled_ui(!existing, |ui| {
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.form.kind, EntryKind::Shortcut, "Shortcut");
+                    ui.radio_value(&mut self.form.kind, EntryKind::Command, "Command");
+                });
             });
         });
 
-        field_label(ui, "Name");
-        let response = ui.add(
-            TextEdit::singleline(&mut self.form.name)
-                .hint_text("What the entry does")
-                .desired_width(f32::INFINITY),
-        );
+        let error = error_of(&self.field_errors, Field::Name);
+        let response = widgets::form_field(ui, "Name", None, error, |ui, label| {
+            ui.add(
+                TextEdit::singleline(&mut self.form.name)
+                    .hint_text("What the entry does")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label)
+        });
         if std::mem::take(&mut self.focus_name) {
             response.request_focus();
+        }
+        if response.changed() {
+            self.clear_error(Field::Name);
         }
 
         match self.form.kind {
             EntryKind::Shortcut => {
-                field_label(ui, "Keys");
-                self.keys.ui(ui, self.os);
+                // The editor shows errors of the text it edits itself.
+                let error =
+                    error_of(&self.field_errors, Field::Keys).filter(|_| !self.keys.shows_error());
+                widgets::form_field(ui, "Keys", None, error, |ui, _| {
+                    self.keys.ui(ui, self.os);
+                });
             }
             EntryKind::Command => {
-                field_label(ui, "Command");
-                ui.add(
-                    TextEdit::multiline(&mut self.form.command)
-                        .code_editor()
-                        .hint_text("Placeholders are written as <name>")
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY),
-                );
+                let error = error_of(&self.field_errors, Field::Command);
+                let changed = widgets::form_field(ui, "Command", None, error, |ui, label| {
+                    ui.add(
+                        TextEdit::multiline(&mut self.form.command)
+                            .code_editor()
+                            .hint_text("Placeholders are written as <name>")
+                            .desired_rows(4)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label)
+                    .changed()
+                });
+                if changed {
+                    self.clear_error(Field::Command);
+                }
             }
         }
 
-        field_label(ui, "Description");
-        ui.add(
-            TextEdit::multiline(&mut self.form.description)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
-
-        field_label(ui, "Category");
-        ui.horizontal(|ui| {
-            ui.add(TextEdit::singleline(&mut self.form.category).desired_width(COMBO_FIELD_WIDTH));
-            let categories: Vec<&str> =
-                find_environment(&self.environments, &self.form.environment)
-                    .map(|environment| environment.categories.iter().map(String::as_str).collect())
-                    .unwrap_or_default();
-            if !categories.is_empty() {
-                choice_menu(ui, "category_choice", &categories, &mut self.form.category);
-            }
+        widgets::form_field(ui, "Description", None, None, |ui, label| {
+            ui.add(
+                TextEdit::multiline(&mut self.form.description)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label);
         });
 
-        field_label(ui, "Operating system");
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut self.form.os, None, "All");
-            ui.radio_value(&mut self.form.os, Some(Os::Windows), "Windows");
-            ui.radio_value(&mut self.form.os, Some(Os::Linux), "Linux");
+        let categories: Vec<&str> = find_environment(&self.environments, &self.form.environment)
+            .map(|environment| environment.categories.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let categories_open = widgets::form_field(ui, "Category", None, None, |ui, label| {
+            let field = widgets::suggestion_field(
+                ui,
+                Id::unique("category"),
+                &mut self.form.category,
+                &categories,
+                "Existing or new category",
+            );
+            field.response.labelled_by(label);
+            field.is_open
+        });
+        self.suggestions_open = environments_open || categories_open;
+
+        widgets::form_field(ui, "Operating system", None, None, |ui, _| {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.form.os, None, "All");
+                ui.radio_value(&mut self.form.os, Some(Os::Windows), "Windows");
+                ui.radio_value(&mut self.form.os, Some(Os::Linux), "Linux");
+            });
         });
 
-        field_label(ui, "Keywords");
-        ui.add(
-            TextEdit::singleline(&mut self.form.keywords)
-                .hint_text("Comma-separated")
-                .desired_width(f32::INFINITY),
-        );
+        widgets::form_field(ui, "Keywords", None, None, |ui, label| {
+            ui.add(
+                TextEdit::singleline(&mut self.form.keywords)
+                    .hint_text("Comma-separated")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label);
+        });
+    }
+
+    fn clear_error(&mut self, field: Field) {
+        self.field_errors
+            .retain(|(error_field, _)| *error_field != field);
     }
 
     /// Shows the pending confirmation, if any, and carries out the answer.
@@ -432,22 +502,7 @@ impl EditWindow {
                 "Discard",
             ),
         };
-        let mut answer = None;
-        let modal = egui::Modal::new(Id::unique("edit_confirm")).show(ui.ctx(), |ui| {
-            ui.label(question);
-            ui.add_space(theme::M);
-            ui.horizontal(|ui| {
-                if ui.add(danger_button(ui, button)).clicked() {
-                    answer = Some(true);
-                }
-                if ui.button("Cancel").clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
-        if modal.should_close() && answer.is_none() {
-            answer = Some(false);
-        }
+        let answer = widgets::confirmation(ui.ctx(), Id::unique("edit_confirm"), question, button);
         match answer? {
             false => {
                 self.confirm = None;
@@ -468,32 +523,49 @@ impl EditWindow {
     fn save(&mut self) -> EditAction {
         match self.try_save() {
             Ok(()) => EditAction::Close,
-            Err(error) => {
+            Err(SaveError::Fields(errors)) => {
+                self.field_errors = errors;
+                self.keys_at_validation = self.keys.snapshot();
+                self.error = None;
+                EditAction::None
+            }
+            Err(SaveError::Write(error)) => {
+                self.field_errors.clear();
                 self.error = Some(error);
                 EditAction::None
             }
         }
     }
 
-    fn try_save(&self) -> Result<(), String> {
+    fn try_save(&self) -> Result<(), SaveError> {
         let form = &self.form;
+        let mut errors = Vec::new();
         let environment = form.environment.trim();
         if environment.is_empty() {
-            return Err("Environment: required".to_string());
+            errors.push((Field::Environment, REQUIRED.to_string()));
         }
         if form.name.trim().is_empty() {
-            return Err("Name: required".to_string());
+            errors.push((Field::Name, REQUIRED.to_string()));
         }
         let value = match form.kind {
-            EntryKind::Shortcut => self.keys.keys()?,
+            EntryKind::Shortcut => match self.keys.keys() {
+                Ok(keys) => keys,
+                Err(error) => {
+                    errors.push((Field::Keys, error));
+                    String::new()
+                }
+            },
             EntryKind::Command => {
                 let command = form.command.trim();
                 if command.is_empty() {
-                    return Err("Command: required".to_string());
+                    errors.push((Field::Command, REQUIRED.to_string()));
                 }
                 command.to_string()
             }
         };
+        if !errors.is_empty() {
+            return Err(SaveError::Fields(errors));
+        }
         let optional = |text: &str| {
             let text = text.trim();
             (!text.is_empty()).then(|| text.to_string())
@@ -514,7 +586,7 @@ impl EditWindow {
             },
         };
         save_entry(self.original.as_ref(), target, form.kind, &values)
-            .map_err(|error| error.to_string())
+            .map_err(|error| SaveError::Write(error.to_string()))
     }
 
     fn delete(&mut self) -> EditAction {
@@ -534,6 +606,7 @@ impl EditWindow {
     fn duplicate(&mut self) {
         self.original = None;
         self.form.name = format!("{} (copy)", self.form.name.trim());
+        self.field_errors.clear();
         self.error = None;
         self.focus_name = true;
     }
@@ -575,35 +648,12 @@ fn split_keywords(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn field_label(ui: &mut Ui, label: &str) {
-    ui.add_space(theme::L);
-    ui.label(label);
-}
-
-/// A button for a destructive action.
-fn danger_button(ui: &Ui, text: &str) -> Button<'static> {
-    Button::new(RichText::new(text).color(theme::palette(ui).danger))
-}
-
-/// A button with a menu of `choices`; choosing one sets `value`.
-fn choice_menu(ui: &mut Ui, id: &str, choices: &[&str], value: &mut String) {
-    ui.push_id(id, |ui| {
-        ui.menu_button("Choose…", |ui| {
-            ScrollArea::vertical()
-                .max_height(CHOICE_MENU_HEIGHT)
-                .show(ui, |ui| {
-                    for choice in choices {
-                        if ui
-                            .selectable_label(value.as_str() == *choice, *choice)
-                            .clicked()
-                        {
-                            *value = (*choice).to_string();
-                            ui.close();
-                        }
-                    }
-                });
-        });
-    });
+/// The validation error of `field`, if any.
+fn error_of(errors: &[(Field, String)], field: Field) -> Option<&str> {
+    errors
+        .iter()
+        .find(|(error_field, _)| *error_field == field)
+        .map(|(_, error)| error.as_str())
 }
 
 #[cfg(test)]
@@ -679,16 +729,34 @@ mod tests {
         assert!(window.is_dirty());
     }
 
+    fn fields(errors: &[(Field, String)]) -> Vec<Field> {
+        errors.iter().map(|(field, _)| *field).collect()
+    }
+
     #[test]
-    fn validation_errors() {
+    fn validation_errors_name_their_fields() {
         let mut window = EditWindow::new(request(None));
-        assert_eq!(window.try_save(), Err("Name: required".to_string()));
+        let Err(SaveError::Fields(errors)) = window.try_save() else {
+            panic!("expected field errors");
+        };
+        assert_eq!(fields(&errors), [Field::Name, Field::Command]);
+
         window.form.name = "X".to_string();
-        assert_eq!(window.try_save(), Err("Command: required".to_string()));
         window.form.kind = EntryKind::Shortcut;
-        assert!(window.try_save().unwrap_err().starts_with("Keys:"));
         window.form.environment = " ".to_string();
-        assert_eq!(window.try_save(), Err("Environment: required".to_string()));
+        let Err(SaveError::Fields(errors)) = window.try_save() else {
+            panic!("expected field errors");
+        };
+        assert_eq!(fields(&errors), [Field::Environment, Field::Keys]);
+        assert_eq!(error_of(&errors, Field::Keys), Some(REQUIRED));
+    }
+
+    #[test]
+    fn changed_field_loses_its_error() {
+        let mut window = EditWindow::new(request(None));
+        assert_eq!(window.save(), EditAction::None);
+        window.clear_error(Field::Name);
+        assert_eq!(fields(&window.field_errors), [Field::Command]);
     }
 
     #[test]

@@ -31,6 +31,8 @@ glow = "0.17"
 glutin = "0.32.3"
 glutin-winit = "0.5"
 winit = "=0.30.13"
+# Checks font files before egui loads them; keep in step with epaint.
+skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 nucleo-matcher = "0.3.1"
 arboard = { version = "3.7", default-features = false }
 

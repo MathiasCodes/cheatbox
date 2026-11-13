@@ -410,6 +410,6 @@ A grid of rows with the same columns, such as log levels per logger.
 A modal dialog that asks before a destructive action.
 
 * The question names the object and the consequence, for example "Discard the unsaved changes?".
-* The content is at most `DIALOG_MAX_WIDTH` wide.
+* The content is at most `DIALOG_MAX_WIDTH` wide, with an inner margin of `XL` × `L`; egui's default margin for modals is that of menus.
 * Buttons, right-aligned: the confirming danger button, then "Cancel".
 * `Esc`, `Enter` and a click outside the dialog cancel it; only a click on the danger button, or `Space` while it has the focus, confirms.

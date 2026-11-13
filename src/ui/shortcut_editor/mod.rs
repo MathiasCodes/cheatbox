@@ -106,16 +106,21 @@ impl ShortcutEditor {
         std::mem::take(&mut self.stopped).then_some(self.modifiers)
     }
 
-    /// The keys in canonical notation, or an error message.
+    /// The keys in canonical notation, or an error message for the field.
     pub fn keys(&self) -> Result<String, String> {
-        if self.text_mode {
-            normalise_keys(&self.text).map_err(|error| format!("Keys: {error}"))
-        } else {
-            self.recorder
-                .value()
-                .map(ToString::to_string)
-                .ok_or_else(|| "Keys: keys must not be empty".to_string())
+        if self.snapshot().is_empty() {
+            return Err("Required".to_string());
         }
+        if self.text_mode {
+            normalise_keys(&self.text).map_err(|error| format!("Invalid keys: {error}"))
+        } else {
+            Ok(self.snapshot())
+        }
+    }
+
+    /// Whether the editor shows an error of the text it edits.
+    pub fn shows_error(&self) -> bool {
+        self.text_mode && self.text_error.is_some()
     }
 
     /// The value as compared for unsaved changes.

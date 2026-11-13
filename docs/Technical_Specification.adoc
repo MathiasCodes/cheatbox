@@ -106,9 +106,11 @@ The environment is that of the context chip, else that of the selected entry; th
 * Keys are rendered as key caps; see <<key-notation,key notation>>.
 * Placeholders such as `<branch>` in commands are highlighted, except in the selected row.
 * Both windows use the system fonts, loaded at start-up: Segoe UI, Segoe UI Semibold (else Bold) and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif`, `sans-serif:bold` and `monospace` on Linux (on KDE the configured general and fixed-width fonts).
-  egui's built-in fonts remain as fallback for missing glyphs and for a font that cannot be found.
+  egui's built-in fonts remain as fallback for missing glyphs and for a font that cannot be found or is not a valid font file.
 * The popup has a one-pixel border, because it is borderless and would otherwise blend into a background of similar colour.
 * Spacing, fonts and colours follow the link:ui-styleguide.adoc[UI style guide].
+  Both windows follow the system's light or dark mode; if the system does not report it, they are light.
+* A row under the mouse pointer is highlighted.
 
 === Edit window
 
@@ -123,6 +125,7 @@ It is used to create, edit, duplicate and delete entries.
 * Keys (shortcut editor) or command (text field).
 
 Deleting an entry requires confirmation.
+In a confirmation, `Esc`, `Enter` and a click outside cancel; only a click on the confirming button, or `Space` while it has the focus, confirms.
 Saving writes only the affected entry; see <<writing-files,writing data files>>.
 
 *Behaviour*:
@@ -135,14 +138,15 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 * It is shown after its first frame has been painted and then gets the focus; on Windows `SetForegroundWindow` is called in addition to winit's `focus_window`.
   The first frame is painted right after the window is created, because Windows sends no `WM_PAINT` to a hidden window.
   The popup is hidden as soon as the edit window is shown, so the focus moves directly from one to the other.
-* The environment field accepts an existing environment (chosen from a list or typed, compared case-insensitively) or a new name; for a new name the window shows the file name it will be saved as.
-* The category field offers the categories of the chosen environment and accepts free text.
+* The environment field accepts an existing environment (compared case-insensitively) or a new name; for a new name the window shows the file name it will be saved as.
+* The environment and category fields suggest the existing environments and the categories of the chosen environment that contain the typed text; `↓` shows all of them.
+  `↑` and `↓` move through the suggestions, `Enter` or `Tab` takes one, `Esc` closes the list; free text is accepted.
 * Keywords are entered comma-separated.
-* Buttons: Save (also `Ctrl+S`), Duplicate, Delete and Close (also `Esc`).
-  `Esc` closes an open confirmation or drop-down list first, and is recorded while the shortcut editor records.
+* Buttons: Duplicate and Delete on the left, Save (also `Ctrl+S`) and Close (also `Esc`) on the right.
+  `Esc` closes an open confirmation or list of suggestions first, and is recorded while the shortcut editor records.
   Duplicate turns the window into a new, unsaved entry with the current values and " (copy)" appended to the name; the original entry stays unchanged.
 * Before saving, the environment, the name and the keys or the command are required, and the keys must be valid.
-  Validation errors, write errors and entries changed on disk are shown in the window.
+  Validation errors are shown below their fields until the field changes; write errors and entries changed on disk are shown above the buttons.
 * After a successful save or delete the window closes; the popup shows the change the next time it opens.
 * Closing the window with unsaved changes, including with the window's close button, asks whether to discard them.
 * Closing the edit window never ends the application.

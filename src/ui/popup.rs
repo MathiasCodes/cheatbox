@@ -7,8 +7,8 @@ use cheatbox::core::{
 };
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Color32, CornerRadius, Frame, Key, Label, Layout, Modifiers, RichText, ScrollArea,
-    Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui,
+    Align, Frame, Key, Label, Layout, Modifiers, RichText, ScrollArea, Stroke, StrokeKind,
+    TextEdit, TextStyle, Ui,
 };
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
@@ -19,7 +19,7 @@ use super::display::{
     group_entries, key_tokens, move_selection, search_entries, split_placeholders,
 };
 use super::edit_window::EditRequest;
-use super::theme;
+use super::{theme, widgets};
 
 const TITLE: &str = "Cheatbox";
 /// Logical size of the popup.
@@ -319,7 +319,7 @@ impl Popup {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(context) = self.context {
-                        context_chip(ui, &self.environments[context].name);
+                        widgets::chip(ui, &self.environments[context].name);
                     }
                     let response = ui.add(
                         TextEdit::singleline(&mut self.search)
@@ -402,10 +402,7 @@ impl Popup {
             if group_index > 0 {
                 ui.add_space(theme::L);
             }
-            ui.horizontal(|ui| {
-                ui.add_space(theme::M);
-                ui.label(RichText::new(header).text_style(theme::group()));
-            });
+            widgets::group_heading(ui, &header);
             for index in entries {
                 self.row(ui, index, false);
             }
@@ -447,20 +444,8 @@ impl Popup {
     }
 }
 
-/// The active context in front of the search field.
-fn context_chip(ui: &mut Ui, name: &str) {
-    let palette = theme::palette(ui);
-    Frame::new()
-        .fill(palette.accent)
-        .corner_radius(theme::RADIUS_PILL)
-        .inner_margin(theme::margin(theme::M, theme::XS))
-        .show(ui, |ui| {
-            ui.label(RichText::new(name).color(palette.on_accent));
-        });
-}
-
 /// One row: name, then key caps or the command, then the muted `location`, if
-/// given. All text of the selected row is in the selection's text colour.
+/// given.
 fn entry_row(
     ui: &mut Ui,
     environments: &[Environment],
@@ -469,52 +454,34 @@ fn entry_row(
     location: Option<&str>,
     os: Os,
 ) -> egui::Response {
-    let palette = theme::palette(ui);
-    let fill = if selected {
-        palette.selection
-    } else {
-        Color32::TRANSPARENT
-    };
-    Frame::new()
-        .fill(fill)
-        .corner_radius(theme::RADIUS_SMALL)
-        .inner_margin(theme::margin(theme::M, theme::S))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if selected {
-                let visuals = ui.visuals_mut();
-                visuals.override_text_color = Some(palette.on_selection);
-                visuals.weak_text_color = Some(palette.on_selection);
-            }
-            ui.horizontal(|ui| {
-                let height = ui.spacing().interact_size.y;
-                let spacing = ui.spacing().item_spacing.x;
-                column(ui, NAME_WIDTH, height, |ui| {
-                    ui.add(Label::new(entry_name(environments, entry)).truncate());
-                });
-                let location_width = if location.is_some() {
-                    LOCATION_WIDTH + spacing
-                } else {
-                    0.0
-                };
-                let middle = (ui.available_width() - location_width).max(0.0);
-                column(ui, middle, height, |ui| match entry {
-                    EntryRef::Shortcut { environment, index } => {
-                        key_caps(ui, &environments[environment].shortcuts[index].keys, os);
-                    }
-                    EntryRef::Command { environment, index } => {
-                        command_text(ui, &environments[environment].commands[index].command);
-                    }
-                });
-                if let Some(location) = location {
-                    column(ui, LOCATION_WIDTH, height, |ui| {
-                        ui.add(Label::new(RichText::new(location).small().weak()).truncate());
-                    });
+    widgets::list_row(ui, selected, |ui| {
+        ui.horizontal(|ui| {
+            let height = ui.spacing().interact_size.y;
+            let spacing = ui.spacing().item_spacing.x;
+            column(ui, NAME_WIDTH, height, |ui| {
+                ui.add(Label::new(entry_name(environments, entry)).truncate());
+            });
+            let location_width = if location.is_some() {
+                LOCATION_WIDTH + spacing
+            } else {
+                0.0
+            };
+            let middle = (ui.available_width() - location_width).max(0.0);
+            column(ui, middle, height, |ui| match entry {
+                EntryRef::Shortcut { environment, index } => {
+                    key_caps(ui, &environments[environment].shortcuts[index].keys, os);
+                }
+                EntryRef::Command { environment, index } => {
+                    command_text(ui, &environments[environment].commands[index].command);
                 }
             });
-        })
-        .response
-        .interact(Sense::click())
+            if let Some(location) = location {
+                column(ui, LOCATION_WIDTH, height, |ui| {
+                    ui.add(Label::new(RichText::new(location).small().weak()).truncate());
+                });
+            }
+        });
+    })
 }
 
 /// A left-aligned column of fixed width; content beyond it is clipped.
@@ -540,26 +507,13 @@ fn key_caps(ui: &mut Ui, keys: &str, os: Os) {
     }
 }
 
-/// Parsed keys as key caps with plain-text separators. Key caps keep their own
-/// colours, also in a selected row.
+/// Parsed keys as key caps with plain-text separators.
 pub(super) fn key_spec_caps(ui: &mut Ui, spec: &KeySpec, os: Os) {
     ui.spacing_mut().item_spacing.x = 0.0;
-    let palette = theme::palette(ui);
     for token in key_tokens(spec, os) {
         match token {
-            KeyToken::Cap(label) => {
-                Frame::new()
-                    .fill(palette.field)
-                    .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
-                    .inner_margin(theme::margin(theme::S, theme::XS))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(label).monospace().color(palette.text));
-                    });
-            }
-            KeyToken::Separator(separator) => {
-                ui.label(RichText::new(separator).monospace().weak());
-            }
+            KeyToken::Cap(label) => widgets::key_cap(ui, &label),
+            KeyToken::Separator(separator) => widgets::key_separator(ui, separator),
         }
     }
 }

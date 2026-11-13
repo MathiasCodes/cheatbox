@@ -4,7 +4,7 @@
 
 use egui::{
     Color32, Context, CornerRadius, FontFamily, FontId, Margin, Stroke, Style, TextStyle, Theme,
-    Ui, Visuals, vec2,
+    ThemePreference, Ui, Visuals, vec2,
 };
 
 /// Spacing scale in logical pixels (4 px grid).
@@ -16,6 +16,8 @@ pub const XL: f32 = 16.0;
 
 /// Minimum height of buttons, text fields and list rows.
 pub const CONTROL_HEIGHT: f32 = 24.0;
+/// Maximum width of the content of modal dialogs.
+pub const DIALOG_MAX_WIDTH: f32 = 480.0;
 
 /// Corner radius of controls.
 pub const RADIUS_SMALL: u8 = 4;
@@ -27,11 +29,13 @@ pub const RADIUS_PILL: u8 = u8::MAX;
 const BODY_SIZE: f32 = 14.0;
 const MONOSPACE_SIZE: f32 = 13.0;
 const SMALL_SIZE: f32 = 12.0;
+const SECTION_SIZE: f32 = 14.0;
 const GROUP_SIZE: f32 = 12.0;
 const HEADING_SIZE: f32 = 18.0;
 
 /// Font family of bold text; installed by `fonts::install`.
 pub const BOLD_FAMILY: &str = "bold";
+const SECTION_STYLE: &str = "section";
 const GROUP_STYLE: &str = "group";
 
 /// Colours by role; see the style guide for their use.
@@ -100,8 +104,11 @@ pub fn margin(x: f32, y: f32) -> Margin {
     Margin::symmetric(x as i8, y as i8)
 }
 
-/// Writes the tokens into the light and the dark style of `ctx`.
+/// Writes the tokens into the light and the dark style of `ctx`; the system
+/// decides between them, with the light style if it does not report its mode.
 pub fn apply(ctx: &Context) {
+    ctx.options_mut(|options| options.fallback_theme = Theme::Light);
+    ctx.set_theme(ThemePreference::System);
     ctx.style_mut_of(Theme::Dark, |style| apply_to(style, &DARK, Visuals::dark()));
     ctx.style_mut_of(Theme::Light, |style| {
         apply_to(style, &LIGHT, Visuals::light());
@@ -110,6 +117,7 @@ pub fn apply(ctx: &Context) {
 
 fn apply_to(style: &mut Style, palette: &Palette, base: Visuals) {
     use FontFamily::{Monospace, Proportional};
+    let bold = || FontFamily::Name(BOLD_FAMILY.into());
     style.text_styles = [
         (TextStyle::Small, FontId::new(SMALL_SIZE, Proportional)),
         (TextStyle::Body, FontId::new(BODY_SIZE, Proportional)),
@@ -117,9 +125,10 @@ fn apply_to(style: &mut Style, palette: &Palette, base: Visuals) {
         (TextStyle::Monospace, FontId::new(MONOSPACE_SIZE, Monospace)),
         (TextStyle::Heading, FontId::new(HEADING_SIZE, Proportional)),
         (
-            group(),
-            FontId::new(GROUP_SIZE, FontFamily::Name(BOLD_FAMILY.into())),
+            TextStyle::Name(SECTION_STYLE.into()),
+            FontId::new(SECTION_SIZE, bold()),
         ),
+        (group(), FontId::new(GROUP_SIZE, bold())),
     ]
     .into();
 
@@ -186,5 +195,9 @@ mod tests {
             assert_eq!(style.text_styles[&TextStyle::Body].size, BODY_SIZE);
             assert!(style.text_styles.contains_key(&group()));
         }
+        assert_eq!(
+            ctx.options(|options| (options.theme_preference, options.fallback_theme)),
+            (ThemePreference::System, Theme::Light)
+        );
     }
 }

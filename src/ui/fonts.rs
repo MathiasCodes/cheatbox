@@ -63,12 +63,19 @@ fn prepend(definitions: &mut FontDefinitions, family: FontFamily, font: &str) {
         .insert(0, font.to_owned());
 }
 
-/// The first readable font file of `candidates`.
+/// The first readable font file of `candidates`. A file that is not a font is
+/// skipped, because egui panics on it when it lays out the first text.
 fn load(candidates: &[PathBuf]) -> Option<Arc<FontData>> {
     candidates
         .iter()
-        .find_map(|path| std::fs::read(path).ok())
+        .filter_map(|path| std::fs::read(path).ok())
+        .find(|bytes| is_font(bytes))
         .map(|bytes| Arc::new(FontData::from_owned(bytes)))
+}
+
+/// Whether egui can load `bytes` as a font; the same check egui makes.
+fn is_font(bytes: &[u8]) -> bool {
+    skrifa::FontRef::from_index(bytes, 0).is_ok()
 }
 
 #[cfg(windows)]
@@ -126,4 +133,26 @@ fn fontconfig_match(pattern: &str) -> Option<PathBuf> {
     let path = String::from_utf8(output.stdout).ok()?;
     let path = path.trim();
     (output.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn egui_fonts_are_fonts() {
+        let definitions = FontDefinitions::default();
+        assert!(
+            definitions
+                .font_data
+                .values()
+                .all(|font| is_font(font.bytes()))
+        );
+    }
+
+    #[test]
+    fn other_data_is_not_a_font() {
+        assert!(!is_font(b"not a font"));
+        assert!(!is_font(&[]));
+    }
 }
