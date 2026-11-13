@@ -1,113 +1,41 @@
-# Cheatbox-Rust AI Agent Instructions
+# Cheatbox – agent instructions
 
-## Project Overview
-Cheatbox-Rust is a terminal UI (TUI) application for managing command-line snippets and keyboard shortcuts. Built with Ratatui and Crossterm, it reads/writes YAML files organized in `~/Cheatbox-Data/{Commands,Shortcuts}/`.
+Cheatbox is a launcher popup for keyboard shortcuts and shell commands (Rust, egui).
+[docs/Technical_Specification.adoc](../docs/Technical_Specification.adoc) is authoritative for behaviour, data format and design decisions.
+Read it before changing behaviour, and update it in the same change when behaviour changes.
 
-## Architecture: State-Driven TUI with Async Loading
+## Architecture
 
-### Core Flow
-1. **Async Bootstrap**: `main.rs` spawns Tokio task to load YAML files in background (`load_commands_async()`)
-2. **Event Loop**: Main thread polls for keyboard events every 100ms and checks channel for loaded commands
-3. **State Machine**: `AppState` enum drives UI rendering - `MainView`, `CreateCommand`, `EditCommand`, `Confirm`
-4. **Draw Cycle**: Each state renders different layouts in `draw_ui()` function
+- Library `cheatbox::core` (`src/core`): data model, loading, key notation, search, writing, configuration.
+  It must stay free of GUI and platform dependencies; its logic is tested there.
+- Binary (`src/main.rs`, `src/cli.rs`): command line, single instance, then `ui::run`.
+- `src/ui`: egui on an own integration of winit + egui-winit + egui_glow (`gl_window.rs`, `egui_window.rs`), **not eframe**.
+  `app.rs` owns the event loop and both windows (`popup.rs`, `edit_window.rs`); each window has its own GL and egui context.
+  `display.rs` and `shortcut_editor/recorder.rs` hold GUI-free logic so it can be tested.
+- `src/platform`: `windows`, `linux` (D-Bus, embedded KWin script `kwin_script.js`) and `generic` (fallback), selected by `cfg` in `platform/mod.rs`; all three expose the same API.
+  Win32 `unsafe` code lives only in `platform/windows/win32.rs`.
+- `tools/migrate`: workspace member `cheatbox-migrate`, one-off YAML to TOML migration.
 
-### Critical State Pattern
-The `App` struct in `src/app/state.rs` owns both the `AppState` enum AND the `CommandListState` widget state. This creates a **dual-state system**:
-- `AppState::MainView { selected_index, .. }` holds logical selection
-- `app.command_list_state.selected` must stay synchronized
-- When handling navigation keys, update BOTH: widget state via `.next()/.previous()` and then recreate `AppState::MainView` with new index
+## Decisions and pitfalls
 
-### Data Model: Go Compatibility Layer
-Commands use Serde rename attributes to match Go YAML structure:
-```rust
-#[serde(rename = "type")]
-pub command_type: CommandType,  // Serializes as "Command" or "Shortcut"
+- egui is used without default features; `default_fonts` is required, otherwise all text renders as boxes.
+- `winit` is pinned to `=0.30.13` to match egui 0.37 (and `glutin`/`glutin-winit`); upgrade them together.
+- The shortcut editor records raw winit key events (`shortcut_editor/adapter.rs`), not egui events, which lose characters, dead keys, `AltGr` and `Super`.
+  While recording, key presses and modifier changes are not passed to egui.
+- KWin answers IME cursor-area updates with empty preedit events; `egui_window.rs` drops them, otherwise egui repaints forever.
+- zbus 6 has no blocking API: the D-Bus service runs on its own thread inside `zbus::block_on`; outgoing calls use a short-lived connection.
+  The D-Bus name is requested without allowing replacement and without queueing.
+- On Windows the popup is shown with `ShowWindow`/`SetForegroundWindow` directly in the hotkey handler, not in a UI pass (focus after 5–10 ms instead of about 110 ms).
+- Windows reports focus changes several times after start-up and after showing; hide on focus loss only after a delay and only if another window really is in the foreground.
+- Wayland clients cannot show, hide or focus their own windows; on KDE the KWin script does this, and Cheatbox tracks the minimised state itself.
+- Data files are written with `toml_edit`, format-preserving, to a temporary file that is then renamed (`core/write.rs`).
+  Entries have no ids: an edit locates the entry by list, position and original values and fails if it changed on disk.
+  Never rewrite whole files with `toml` serialisation.
 
-pub name: String,  // Display title (Go calls this "name", not "title")
-```
+## Conventions
 
-Files are stored in folders by type:
-- `~/Cheatbox-Data/Commands/*.yaml` → `CommandType::ShellCommand`
-- `~/Cheatbox-Data/Shortcuts/*.yaml` → `CommandType::KeyboardShortcut`
-
-## Development Workflows
-
-### Build & Run
-```bash
-cargo run  # Builds and launches TUI (exits alternate screen on Ctrl+C)
-```
-
-### Testing Data Setup
-Create test commands by writing YAML to the data directory:
-```bash
-mkdir -p ~/Cheatbox-Data/Commands
-cat > ~/Cheatbox-Data/Commands/example.yaml << 'EOF'
-id: "cmd_example"
-type: "Command"
-name: "Example Command"
-description: "Test command"
-command: "echo hello"
-category: "Testing"
-environment: "terminal"
-tags: ["test"]
-EOF
-```
-
-### Key Dependencies
-- `serde-saphyr` (not `serde-yaml`) for YAML parsing - uses non-standard fork
-- `ratatui` 0.29 with `crossterm` 0.28 backend (not `termion`)
-- `tokio` with `fs` feature for async file loading
-
-## Project-Specific Conventions
-
-### Event Handling Pattern
-All keyboard events funnel through `src/app/events.rs::handle_key_event()`. Uses pattern matching on `(AppState, KeyCode)` tuples:
-```rust
-match (&app.state, key) {
-    (AppState::MainView { .. }, KeyCode::Char('q')) => app.should_exit = true,
-    (AppState::MainView { filter_query, .. }, KeyCode::Up) => {
-        app.command_list_state.previous();  // Update widget state
-        app.state = AppState::MainView {    // Rebuild AppState
-            selected_index: app.command_list_state.selected,
-            filter_query: filter_query.clone(),
-        };
-    }
-    // ...
-}
-```
-
-### Widget State Management
-`CommandList` is a `StatefulWidget` that renders grouped commands:
-1. Groups commands by environment → category using `BTreeMap<String, BTreeMap<String, Vec<usize>>>`
-2. Flattens to `Vec<ListItem>` enum (EnvironmentHeader | CategoryHeader | Command)
-3. Tracks scroll offset internally in `CommandListState`
-4. Must call `state.total_items = items.len()` during render to sync selection bounds
-
-### Form Navigation
-Form states use `FormField` enum for focus management. `Tab` cycles through fields via `focus_next()`. Field order:
-`CommandType → Name → Description → Command → Environment → Category → Tags → CommandType`
-
-## Common Pitfalls
-
-1. **State Sync**: After updating `app.command_list_state`, always reconstruct `AppState::MainView` with the new `selected_index`
-2. **YAML Library**: Use `serde_saphyr`, not `serde_yaml` (check `Cargo.toml`)
-3. **ID Generation**: New command IDs use `Utc::now().timestamp_nanos_opt().unwrap_or_default()` format: `cmd_1234567890`
-4. **Modified Timestamps**: Use `chrono::Utc::now()` and store as `Option<DateTime<Utc>>` with ISO8601 serialization
-5. **Terminal Cleanup**: Always call `restore_terminal()` to exit alternate screen - handled in `main()` after event loop
-
-## Key Files Reference
-
-- `src/main.rs`: Async bootstrap, terminal setup, main event loop, `draw_ui()` layout
-- `src/app/state.rs`: `AppState` enum, `CommandFormState`, dual-state management
-- `src/app/events.rs`: Keyboard event router with state transition logic
-- `src/models/command.rs`: Data model with Go-compatible Serde attributes
-- `src/services/storage.rs`: YAML file I/O, folder-based type inference
-- `src/ui/components/command_list.rs`: Grouped list widget with scroll management
-
-## Extension Points
-
-When adding features:
-1. **New AppState variant**: Add to enum in `state.rs`, handle in `events.rs` match arms, implement rendering in `main.rs::draw_ui()`
-2. **New FormField**: Extend `FormField` enum and update `focus_next()`/`focus_previous()` match arms
-3. **Storage changes**: Modify `StorageService` methods but maintain YAML compatibility with Go version
-4. **UI components**: Create new widget in `src/ui/components/`, implement `StatefulWidget` or `Widget` trait
+- English with British spelling in code, comments, docs and messages.
+- Unit tests in a `#[cfg(test)] mod tests` next to the code; `tempfile` for file tests.
+- `./check.sh` must pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+  Clippy with `-D warnings` must also pass for `--target x86_64-pc-windows-gnu`, because most of `platform::windows` is not compiled on Linux.
+- There is no local Rust toolchain on the author's machine; builds and checks run in a Docker container.

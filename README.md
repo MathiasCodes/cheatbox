@@ -1,15 +1,99 @@
-# Cheatbox-Rust
+# Cheatbox
 
-## About
+Cheatbox is a launcher popup for looking up your own keyboard shortcuts and shell commands.
+A global hotkey opens it above the application you are working in; you search, press `Enter` and the keys or the command are on the clipboard.
 
-Cheatbox is a simple cheat sheet application that allows you to create, edit, and delete cheat sheets.
+The behaviour, the data format and the design decisions are described in the [technical specification](docs/Technical_Specification.adoc).
 
-## Features
+## Platforms
 
-- Create, edit, and delete cheat sheets
-- Organize cheat sheets by categories
-- Search for cheat sheets
-- Syntax highlighting for code snippets
-- Comfortable keyboard command editor
-- Read cheat sheets from YAML files
-- Cross-platform support (Windows, Linux)
+| Platform | Support |
+|---|---|
+| Windows 11 | Full support |
+| KDE Plasma 6 on Wayland | Full support through a KWin script that Cheatbox loads itself at start-up |
+| Other Wayland desktops | Basic: bind a desktop shortcut to `cheatbox toggle`; no context filter, no window placement |
+
+## Usage
+
+Start `cheatbox`, for example at login; it stays in the background with the popup hidden.
+
+- `Win+Y` (Windows) or `Meta+Y` (KDE) shows and hides the popup.
+  On KDE the shortcut is changed in the system settings ("Cheatbox: show popup").
+- Type to search; several words narrow the result.
+- If the application in the foreground is declared in an environment's `detect` section, the list is restricted to that environment.
+  `Backspace` in the empty search field removes this context filter.
+- `Enter` copies the selected command or keys to the clipboard and closes the popup.
+- `Ctrl+E` edits the selected entry, `Ctrl+N` creates a new one in the edit window.
+- `Esc` closes the popup.
+
+### Command line
+
+| Command | Action |
+|---|---|
+| `cheatbox` | Start in the background; if already running, show the popup |
+| `cheatbox show` | Show the popup |
+| `cheatbox toggle` | Show or hide the popup |
+| `cheatbox quit` | Ask the running instance to exit |
+
+`show` and `toggle` start Cheatbox first if it is not running.
+
+## Data
+
+Entries live in TOML files in the data directory (default `~/Cheatbox-Data`), one file per environment:
+
+```toml
+name = "Firefox"
+
+[detect]
+windows = ["firefox.exe"]
+kde = ["firefox"]
+
+[[shortcuts]]
+name = "Open add-ons"
+keys = "Ctrl + Shift + A"
+category = "Miscellaneous"
+
+[[commands]]
+name = "Show profile directory"
+command = 'explorer.exe "%APPDATA%\Mozilla\Firefox\Profiles"'
+os = "windows"
+```
+
+Files are reloaded every time the popup opens, so you can also edit them in any editor.
+The edit window keeps comments and formatting when it saves.
+See the specification for all fields and the key notation.
+
+## Configuration
+
+An optional `config.toml` is read from `%APPDATA%\Cheatbox\` on Windows and `~/.config/cheatbox/` (`$XDG_CONFIG_HOME/cheatbox/`) on Linux:
+
+```toml
+data_dir = "~/Cheatbox-Data"   # data directory
+hotkey = "Super+Y"              # Windows only; on KDE use the system settings
+hide_on_focus_loss = true       # close the popup when it loses focus
+```
+
+## Building and checking
+
+```sh
+cargo build --release
+./check.sh
+```
+
+`check.sh` runs `cargo fmt --check`, `cargo clippy` with warnings denied and the tests for the whole workspace.
+The author builds in a Docker container and cross-compiles the Windows executable with the `x86_64-pc-windows-gnu` target.
+
+## Migration from the YAML format
+
+The earlier Go/Wails version stored one YAML file per entry in `Commands/` and `Shortcuts/`.
+`cheatbox-migrate` converts this data into one TOML file per environment in an empty target directory:
+
+```sh
+cargo run --release -p cheatbox-migrate -- <old data dir> <new data dir>
+```
+
+Review the result before deleting the old files.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
