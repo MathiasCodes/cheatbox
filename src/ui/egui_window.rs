@@ -81,10 +81,8 @@ impl EguiWindow {
     /// Passes a window event on to egui and requests a redraw if egui needs one.
     pub fn on_window_event(&mut self, event: &WindowEvent) {
         match event {
-            WindowEvent::Resized(size) => {
-                if self.gl_window.make_current().is_ok() {
-                    self.gl_window.resize(*size);
-                }
+            WindowEvent::Resized(size) if self.gl_window.make_current().is_ok() => {
+                self.gl_window.resize(*size);
             }
             WindowEvent::Ime(ime) if !self.accept_ime(ime) => return,
             _ => {}
