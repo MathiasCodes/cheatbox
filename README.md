@@ -83,6 +83,18 @@ cargo build --release
 `check.sh` runs `cargo fmt --check`, `cargo clippy` with warnings denied and the tests for the whole workspace.
 The author builds in a Docker container and cross-compiles the Windows executable with the `x86_64-pc-windows-gnu` target.
 
+### Publish locally
+
+On Linux or Windows in Git Bash, install a native release build with Bash, Rust and Cargo available:
+
+```sh
+./publish.sh --dry-run    # Preview without building or installing
+./publish.sh              # Confirm, build and install
+./publish.sh --force      # Skip confirmation
+```
+
+Run `./publish.sh --help` for all options. The script builds only `cheatbox` with the locked dependencies in its own repository, then copies it to `~/.local/bin/cheatbox` on Linux or `%USERPROFILE%\AppData\Local\bin\cheatbox.exe` on Windows (Git Bash requires `cygpath`). Ensure that directory is on your `PATH`. The script refuses an existing symlink at the destination and stages the new executable there before replacing the old one; if replacement is blocked on Windows, close Cheatbox and retry. Restart any running Cheatbox after installation. Configuration and data directories are unchanged.
+
 ## Migration from the YAML format
 
 The earlier Go/Wails version stored one YAML file per entry in `Commands/` and `Shortcuts/`.
