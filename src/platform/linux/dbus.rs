@@ -8,6 +8,7 @@
 use std::sync::mpsc;
 use std::thread;
 
+use futures_channel::oneshot;
 use zbus::Connection;
 
 use super::{PlatformEvent, Request, SHARED};
@@ -29,18 +30,28 @@ const ACCEL_INTERFACE: &str = "org.kde.kglobalaccel.Component";
 /// The service object; its state is in [`SHARED`].
 struct Service;
 
-#[zbus::interface(name = "io.github.cheatbox.Cheatbox")]
+// zbus otherwise spawns handlers that may run out of order. A rapid hide/show
+// must process Hidden before Activate; awaiting the UI ack yields the runtime.
+#[zbus::interface(name = "io.github.cheatbox.Cheatbox", spawn = false)]
 impl Service {
     /// The KWin script shows the popup; `resource_class` is that of the window
-    /// that was active before, empty if there was none.
-    fn activate(&self, resource_class: String) {
+    /// that was active before, empty if there was none. `reuse_focus` means it
+    /// cancelled a pending hide before the popup was minimised.
+    fn activate(&self, resource_class: String, reuse_focus: bool) {
         let context = Some(resource_class).filter(|class| !class.is_empty());
-        SHARED.notify(PlatformEvent::Activated { context });
+        SHARED.notify(PlatformEvent::Activated {
+            context,
+            reuse_focus,
+        });
     }
 
-    /// The KWin script has minimised the popup (shortcut while it was active).
-    fn hidden(&self) {
-        SHARED.notify(PlatformEvent::Hidden);
+    /// Reply only after the UI event loop has processed the hide. Awaiting
+    /// yields the D-Bus runtime; later calls are handled in order after the ack.
+    async fn hidden(&self) {
+        wait_for_ui_hide(|acknowledged| {
+            SHARED.notify(PlatformEvent::HideRequested { acknowledged })
+        })
+        .await;
     }
 
     /// `cheatbox show` of another instance.
@@ -57,6 +68,14 @@ impl Service {
     fn quit(&self) {
         SHARED.request(Request::Quit);
     }
+}
+
+/// Keep the D-Bus reply pending until the UI thread has handled the hide. The
+/// sender crosses the event loop; only that thread may complete it.
+async fn wait_for_ui_hide(notify: impl FnOnce(oneshot::Sender<()>)) {
+    let (acknowledged, finished) = oneshot::channel();
+    notify(acknowledged);
+    let _ = finished.await;
 }
 
 /// Name of the D-Bus method for a request.
@@ -179,5 +198,23 @@ mod tests {
         assert_eq!(method(Request::Show), "Show");
         assert_eq!(method(Request::Toggle), "Toggle");
         assert_eq!(method(Request::Quit), "Quit");
+    }
+
+    #[test]
+    fn hide_reply_waits_for_the_ui_acknowledgement() {
+        let (notify, event) = mpsc::channel();
+        let (complete, replied) = mpsc::channel();
+        let service = thread::spawn(move || {
+            zbus::block_on(wait_for_ui_hide(|acknowledged| {
+                notify.send(acknowledged).unwrap();
+            }));
+            complete.send(()).unwrap();
+        });
+
+        let acknowledged = event.recv().unwrap();
+        assert!(replied.try_recv().is_err());
+        acknowledged.send(()).unwrap();
+        replied.recv().unwrap();
+        service.join().unwrap();
     }
 }

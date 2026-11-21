@@ -242,7 +242,12 @@ Cheatbox is a single executable.
 
 The user interface uses egui on a custom integration of winit, egui-winit and egui_glow instead of eframe.
 Cheatbox owns the event loop: it receives every winit event, passes it on to egui and hands raw keyboard events to the shortcut editor while it records.
-It also decides when windows are repainted, independently of whether they are visible.
+It also decides when windows are repainted. The first frame is painted even while hidden, so the windows can be shown without an empty frame (and the popup can be mapped on Wayland).
+After that, a KDE-managed Wayland popup is repainted only when it has both been activated and received keyboard focus. Repaint requests while it is minimised are deferred because swapping its buffers can block the event loop.
+The KWin script captures the previous active window before restoring and focusing the popup, then reports activation. Since D-Bus notification and Wayland focus may arrive in either order, activation requests a redraw and a subsequent focus event requests another; the first redraw after both have arrived paints the current content. If a hide is cancelled before minimisation, the surface can remain focused without another focus event. In that case activation explicitly checks the window's current focus and repaints if it is still focused; a normal minimise-and-restore still waits for focus.
+When the script hides the popup, it waits for Cheatbox to acknowledge `Hidden` before minimising it. The D-Bus handler awaits the UI event loop without blocking its thread; the UI finishes any current paint, handles the hide and then acknowledges it. D-Bus methods are handled in arrival order so a rapid show cannot overtake a pending hide. Later queued redraws are skipped while hidden. This ordering cannot interrupt a swap that has already blocked for another reason.
+While the acknowledgement is pending, another shortcut restores the popup instead of requesting a second hide. If the D-Bus hide call fails without a callback, the window remains shown; another shortcut retries showing it rather than leaving the script stuck in its pending-hide state.
+Windows, X11 and non-resident Wayland desktops retain their existing repaint behaviour without a focus requirement.
 
 [[process-model]]
 === Process model
@@ -272,11 +277,11 @@ It also decides when windows are repainted, independently of whether they are vi
 |Interface
 |`io.github.cheatbox.Cheatbox`
 
-|`Activate(s resource_class)`
-|Called by the KWin script when it shows the popup; the argument is the resource class of the window that was active before, empty if there was none.
+|`Activate(s resource_class, b reuse_focus)`
+|Called by the KWin script when it shows the popup; the resource class is that of the window that was active before, empty if there was none. `reuse_focus` is true only if a pending hide was cancelled before minimisation.
 
 |`Hidden()`
-|Called by the KWin script when it has minimised the popup.
+|Called by the KWin script before minimising the popup; its reply waits until the UI event loop has processed the hide.
 
 |`Show()`, `Toggle()`, `Quit()`
 |Requests of a second instance: `cheatbox show`, `toggle` and `quit`.
@@ -347,9 +352,8 @@ Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no ins
 *The KWin script*:
 
 * registers the global shortcut with `registerShortcut` under the name `Cheatbox Show Popup`, shown as "Cheatbox: show popup", with the default `Meta+Y`, so it can be changed in the KDE system settings;
-* on the shortcut, reads the resource class of the active window (for example `code`) and passes it to Cheatbox with `Activate`;
-* restores the Cheatbox window, centres it on the mouse cursor within the work area of the cursor's screen, and activates it;
-* minimises the Cheatbox window and calls `Hidden` when the shortcut is pressed while it is active;
+* on the shortcut, reads the resource class of the active window (for example `code`), restores the Cheatbox window, centres it on the mouse cursor within the work area of the cursor's screen, activates it, and then passes the captured resource class to Cheatbox with `Activate`;
+* calls `Hidden` when the shortcut is pressed while the popup is active, and minimises it after the UI has handled the hide and the D-Bus call succeeds; a second shortcut during the wait shows the popup instead;
 * sets the Cheatbox window to stay above other windows and hides it from the task bar, the pager and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded;
 * minimises the window when it appears, so the resident instance starts hidden, unless the popup was asked for before the window existed;
 * manages only the popup, identified by the resource class `cheatbox`; the edit window (`cheatbox-edit`) is a regular window.
@@ -385,8 +389,8 @@ Script -> KWin : registerShortcut(Meta+Y)
 User -> KWin : Meta+Y
 KWin -> Script : shortcut callback
 Script -> KWin : read activeWindow.resourceClass
-Script -> Cheatbox : Activate(resourceClass) (D-Bus)
 Script -> KWin : restore, centre on cursor,\nactivate Cheatbox window
+Script -> Cheatbox : Activate(resourceClass, reuseFocus) (D-Bus)
 User -> Cheatbox : search, Enter
 Cheatbox -> KWin : minimise own window
 == cheatbox toggle ==

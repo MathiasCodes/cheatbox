@@ -66,14 +66,24 @@ impl Request {
 }
 
 /// What the platform reports to the application.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum PlatformEvent {
     /// The popup was shown. `context` identifies the application that was in the
     /// foreground before: the process image name on Windows, for example `Code.exe`,
-    /// the window resource class on KDE, for example `code`.
-    Activated { context: Option<String> },
+    /// the window resource class on KDE, for example `code`. `reuse_focus` is
+    /// true only when KWin cancels a pending hide before minimising the popup.
+    Activated {
+        context: Option<String>,
+        reuse_focus: bool,
+    },
     /// The platform hid the popup, for example on the hotkey.
     Hidden,
+    /// KWin requests a hide; acknowledge only after the UI has finished any
+    /// in-flight paint and handled the event, before KWin minimises the popup.
+    #[cfg(target_os = "linux")]
+    HideRequested {
+        acknowledged: futures_channel::oneshot::Sender<()>,
+    },
 }
 
 /// Result of [`acquire_instance`].

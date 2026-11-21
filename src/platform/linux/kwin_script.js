@@ -16,6 +16,10 @@ const SHORTCUT_KEYS = __SHORTCUT_KEYS__;
 
 // Set when the popup is to be shown before its window exists.
 let showPending = false;
+// A pending hide counts as hidden even before KWin has minimised the window.
+let hidePending = false;
+// Invalidates an older hide acknowledgement if the popup is shown again.
+let visibilityGeneration = 0;
 
 function log(message) {
     print("cheatbox: " + message);
@@ -62,21 +66,33 @@ function placeUnderCursor(window) {
     window.frameGeometry = { x: x, y: y, width: geometry.width, height: geometry.height };
 }
 
-// Reports the previously active window to Cheatbox, then restores, places and
-// activates the popup.
+// Captures the previously active window, then restores, places and activates
+// the popup before notifying Cheatbox. It must not redraw while minimised.
 function show(popup) {
+    // Only a cancelled hide can keep keyboard focus without another focus event.
+    const reuseFocus = hidePending;
+    visibilityGeneration++;
+    hidePending = false;
     const active = workspace.activeWindow;
     const resourceClass = active && active !== popup ? String(active.resourceClass) : "";
-    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Activate", resourceClass);
     popup.minimized = false;
     prepare(popup);
     placeUnderCursor(popup);
     workspace.activeWindow = popup;
+    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Activate", resourceClass, reuseFocus);
 }
 
 function hide(popup) {
-    popup.minimized = true;
-    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Hidden");
+    const generation = ++visibilityGeneration;
+    hidePending = true;
+    // Cheatbox replies only after its UI thread has handled the hide and any
+    // in-flight paint has finished. KWin calls back on a successful reply.
+    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Hidden", function () {
+        if (generation === visibilityGeneration) {
+            hidePending = false;
+            popup.minimized = true;
+        }
+    });
 }
 
 function toggle() {
@@ -86,7 +102,11 @@ function toggle() {
             showPending = true;
             return;
         }
-        if (workspace.activeWindow === popup) {
+        if (hidePending) {
+            // Also recovers on the next shortcut if the D-Bus hide call failed
+            // (KWin does not call the callback for a D-Bus error).
+            show(popup);
+        } else if (workspace.activeWindow === popup) {
             hide(popup);
         } else {
             show(popup);

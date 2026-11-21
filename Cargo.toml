@@ -57,6 +57,8 @@ windows = { version = "0.62", features = [
 arboard = { version = "3.7", default-features = false, features = [
     "wayland-data-control",
 ] }
+# Await the UI's hide acknowledgement without blocking the D-Bus service thread.
+futures-channel = "0.3"
 # zbus 6 has no blocking API; the connection runs on its own thread.
 zbus = { version = "6", default-features = false, features = [
     "default-rt",

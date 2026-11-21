@@ -143,4 +143,40 @@ mod tests {
         assert!(text.contains(r#"const SHORTCUT_KEYS = "Meta+Y";"#));
         assert!(text.contains(r#"const SERVICE = "io.github.cheatbox.Cheatbox";"#));
     }
+
+    #[test]
+    fn script_restores_and_focuses_before_reporting_activation() {
+        let text = script_text();
+        let show = text
+            .split("function show(popup) {")
+            .nth(1)
+            .expect("show function")
+            .split("\n}")
+            .next()
+            .expect("show body");
+        let position = |line: &str| show.find(line).unwrap_or_else(|| panic!("missing {line}"));
+        assert!(position("const resourceClass =") < position("popup.minimized = false;"));
+        assert!(position("popup.minimized = false;") < position("workspace.activeWindow = popup;"));
+        assert!(
+            position("workspace.activeWindow = popup;") < position("\"Activate\", resourceClass")
+        );
+        assert!(show.contains("\"Activate\", resourceClass, reuseFocus"));
+    }
+
+    #[test]
+    fn script_waits_for_hidden_acknowledgement_before_minimising() {
+        let text = script_text();
+        let hide = text
+            .split("function hide(popup) {")
+            .nth(1)
+            .expect("hide function")
+            .split("\n}")
+            .next()
+            .expect("hide body");
+        assert!(
+            hide.contains("callDBus(SERVICE, OBJECT_PATH, INTERFACE, \"Hidden\", function () {")
+        );
+        assert!(hide.contains("if (generation === visibilityGeneration) {"));
+        assert!(hide.find("\"Hidden\"").unwrap() < hide.find("popup.minimized = true;").unwrap());
+    }
 }

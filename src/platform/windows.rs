@@ -77,7 +77,10 @@ impl Shared {
         self.place_on_monitor_of(if other { foreground } else { self.hwnd });
         win32::show_window(self.hwnd, true);
         win32::set_foreground(self.hwnd);
-        (self.notify)(PlatformEvent::Activated { context });
+        (self.notify)(PlatformEvent::Activated {
+            context,
+            reuse_focus: false,
+        });
     }
 
     fn hide(&self) {

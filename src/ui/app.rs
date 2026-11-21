@@ -8,6 +8,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
 use super::edit_window::{EditAction, EditRequest, EditWindow};
@@ -27,10 +28,19 @@ pub enum UserEvent {
     /// The popup was shown; `context` identifies the application that was in the
     /// foreground before (the process image name on Windows, the window resource
     /// class on KDE).
-    Activate { context: Option<String> },
+    Activate {
+        context: Option<String>,
+        /// KWin cancelled a pending hide before it minimised the popup.
+        reuse_focus: bool,
+    },
     /// The platform hid the popup (hotkey); without a resident process the
     /// application exits unless the edit window is open.
     Hidden,
+    /// KWin waits for this event to be processed before minimising the popup.
+    #[cfg(target_os = "linux")]
+    HideForKwin {
+        acknowledged: futures_channel::oneshot::Sender<()>,
+    },
     /// A request from the command line of a second instance.
     Request(Request),
 }
@@ -40,6 +50,48 @@ pub enum UserEvent {
 enum WindowKind {
     Popup,
     Edit,
+}
+
+/// Tracks activation and keyboard focus separately: KWin's D-Bus activation
+/// message can arrive before Wayland has delivered focus for a restored surface.
+/// Focus may also arrive before the D-Bus message.
+#[derive(Default)]
+struct PopupPresentation {
+    visible: bool,
+    focused: bool,
+}
+
+impl PopupPresentation {
+    fn activated(&mut self, reuse_focus: bool, has_focus: bool) {
+        self.visible = true;
+        if reuse_focus {
+            // A cancelled hide kept the surface mapped. KWin may not emit a
+            // second Focused(true), so use the window's current keyboard focus.
+            self.focused = has_focus;
+        }
+    }
+
+    fn hidden(&mut self) {
+        self.visible = false;
+        self.focused = false;
+    }
+
+    fn focus_changed(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    /// The first frame maps the popup. Later, do not swap a KWin-managed
+    /// Wayland surface until it has been activated and received keyboard focus.
+    /// Non-resident Wayland desktops need no KWin handshake.
+    fn should_paint(
+        &self,
+        wayland: bool,
+        resident: bool,
+        painted: bool,
+        platform_visible: bool,
+    ) -> bool {
+        !wayland || !resident || !painted || (self.visible && self.focused && platform_visible)
+    }
 }
 
 struct ManagedWindow {
@@ -62,8 +114,7 @@ pub struct App {
     windows: HashMap<WindowId, ManagedWindow>,
     popup: Popup,
     popup_window: Option<WindowId>,
-    /// Whether the popup is shown, as far as the application knows.
-    popup_visible: bool,
+    popup_presentation: PopupPresentation,
     control: Option<PopupControl>,
     /// The edit window, created on demand; at most one exists.
     edit: Option<EditWindow>,
@@ -87,7 +138,7 @@ impl App {
             windows: HashMap::new(),
             popup,
             popup_window: None,
-            popup_visible: false,
+            popup_presentation: PopupPresentation::default(),
             control: None,
             edit: None,
             edit_window: None,
@@ -132,8 +183,18 @@ impl App {
         let proxy = Mutex::new(self.proxy.clone());
         let notify = move |event: PlatformEvent| {
             let event = match event {
-                PlatformEvent::Activated { context } => UserEvent::Activate { context },
+                PlatformEvent::Activated {
+                    context,
+                    reuse_focus,
+                } => UserEvent::Activate {
+                    context,
+                    reuse_focus,
+                },
                 PlatformEvent::Hidden => UserEvent::Hidden,
+                #[cfg(target_os = "linux")]
+                PlatformEvent::HideRequested { acknowledged } => {
+                    UserEvent::HideForKwin { acknowledged }
+                }
             };
             if let Ok(proxy) = proxy.lock() {
                 // Fails only when the event loop has exited.
@@ -184,11 +245,11 @@ impl App {
         }
     }
 
-    /// Hides the popup and resets it, so it is painted without stale content while
-    /// hidden. Without a resident process the application exits instead, unless the
-    /// edit window is open.
+    /// Hides and resets the popup. On Wayland the reset is painted on the next
+    /// activation; other platforms can paint it while hidden. Without a resident
+    /// process the application exits unless the edit window is open.
     fn hide_popup(&mut self, event_loop: &ActiveEventLoop) {
-        self.popup_visible = false;
+        self.popup_presentation.hidden();
         if !platform::is_resident() && self.edit_window.is_none() {
             event_loop.exit();
             return;
@@ -196,6 +257,20 @@ impl App {
         self.hide_at = None;
         if let Some((managed, control)) = self.popup_parts() {
             control.hide(managed.egui.window());
+        }
+        self.popup.reset();
+        self.request_popup_redraw();
+    }
+
+    /// Handles an externally requested hide on the UI thread. A KWin hide
+    /// acknowledgement must only be sent after this method returns: any paint
+    /// already running on this thread has then completed or failed.
+    fn platform_hidden(&mut self, event_loop: &ActiveEventLoop) {
+        self.hide_at = None;
+        self.popup_presentation.hidden();
+        if !platform::is_resident() && self.edit_window.is_none() {
+            event_loop.exit();
+            return;
         }
         self.popup.reset();
         self.request_popup_redraw();
@@ -227,6 +302,25 @@ impl App {
         let Some(managed) = self.windows.get_mut(&id) else {
             return;
         };
+        if managed.kind == WindowKind::Popup
+            && !self.popup_presentation.should_paint(
+                matches!(
+                    managed
+                        .egui
+                        .window()
+                        .window_handle()
+                        .map(|handle| handle.as_raw()),
+                    Ok(RawWindowHandle::Wayland(_))
+                ),
+                platform::is_resident(),
+                managed.egui.is_painted(),
+                self.control
+                    .as_ref()
+                    .is_none_or(|control| control.is_visible(managed.egui.window())),
+            )
+        {
+            return;
+        }
         match managed.kind {
             WindowKind::Popup => {
                 let popup = &mut self.popup;
@@ -346,7 +440,7 @@ impl App {
             managed.egui.destroy();
         }
         self.edit = None;
-        if !platform::is_resident() && !self.popup_visible {
+        if !platform::is_resident() && !self.popup_presentation.visible {
             event_loop.exit();
         }
     }
@@ -416,11 +510,19 @@ impl ApplicationHandler<UserEvent> for App {
                 return;
             }
             WindowEvent::Focused(true) if is_popup => {
+                self.popup_presentation.focus_changed(true);
                 self.hide_at = None;
                 self.popup.focus_search();
+                if self.popup_presentation.visible {
+                    // Focus may arrive after Activate's redraw was deferred.
+                    self.request_popup_redraw();
+                }
             }
-            WindowEvent::Focused(false) if is_popup && self.settings.hide_on_focus_loss => {
-                self.hide_at = Instant::now().checked_add(FOCUS_LOSS_DELAY);
+            WindowEvent::Focused(false) if is_popup => {
+                self.popup_presentation.focus_changed(false);
+                if self.settings.hide_on_focus_loss {
+                    self.hide_at = Instant::now().checked_add(FOCUS_LOSS_DELAY);
+                }
             }
             WindowEvent::Resized(_) if is_popup => {
                 if let Some((managed, control)) = self.popup_parts() {
@@ -447,21 +549,22 @@ impl ApplicationHandler<UserEvent> for App {
                     managed.egui.schedule_repaint(delay);
                 }
             }
-            UserEvent::Activate { context } => {
+            UserEvent::Activate {
+                context,
+                reuse_focus,
+            } => {
                 self.hide_at = None;
-                self.popup_visible = true;
+                let has_focus = self.popup_os_window().is_some_and(Window::has_focus);
+                self.popup_presentation.activated(reuse_focus, has_focus);
                 self.popup.activate(context.as_deref());
                 self.request_popup_redraw();
             }
-            UserEvent::Hidden => {
-                self.hide_at = None;
-                self.popup_visible = false;
-                if !platform::is_resident() && self.edit_window.is_none() {
-                    event_loop.exit();
-                    return;
-                }
-                self.popup.reset();
-                self.request_popup_redraw();
+            UserEvent::Hidden => self.platform_hidden(event_loop),
+            #[cfg(target_os = "linux")]
+            UserEvent::HideForKwin { acknowledged } => {
+                self.platform_hidden(event_loop);
+                // A reply from the D-Bus service now permits KWin to minimise.
+                let _ = acknowledged.send(());
             }
             UserEvent::Request(request) => self.handle_request(event_loop, request),
         }
@@ -494,4 +597,83 @@ fn show_window(window: &Window) {
     window.set_visible(true);
     window.set_minimized(false);
     platform::focus_window(window);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PopupPresentation;
+
+    #[test]
+    fn first_frame_is_painted_before_activation() {
+        let popup = PopupPresentation::default();
+        assert!(popup.should_paint(true, true, false, false));
+        assert!(!popup.should_paint(true, true, true, false));
+    }
+
+    #[test]
+    fn activation_before_focus_does_not_present_while_minimised() {
+        let mut popup = PopupPresentation::default();
+        popup.activated(false, false); // The D-Bus message can precede Wayland focus.
+        assert!(!popup.should_paint(true, true, true, true));
+        popup.focus_changed(true); // Focus requests a fresh redraw.
+        assert!(popup.should_paint(true, true, true, true));
+        popup.hidden(); // A queued redraw after minimising must be discarded.
+        assert!(!popup.should_paint(true, true, true, false));
+        popup.activated(false, false);
+        assert!(!popup.should_paint(true, true, true, true)); // No stale focus from before hide.
+        popup.focus_changed(true);
+        assert!(popup.should_paint(true, true, true, true));
+    }
+
+    #[test]
+    fn cancelled_hide_reuses_unchanged_real_focus_without_another_focus_event() {
+        let mut popup = PopupPresentation::default();
+        popup.activated(false, false);
+        popup.focus_changed(true);
+        popup.hidden(); // Handled on the UI thread, but KWin has not minimised.
+        assert!(!popup.should_paint(true, true, true, false));
+        popup.activated(true, true); // KWin cancelled the hide; winit still has focus.
+        assert!(popup.should_paint(true, true, true, true));
+        // Do not infer focus from the cancellation if the window actually lost it.
+        popup.hidden();
+        popup.activated(true, false);
+        assert!(!popup.should_paint(true, true, true, true));
+        popup.focus_changed(true);
+        assert!(popup.should_paint(true, true, true, true));
+    }
+
+    #[test]
+    fn focus_before_activation_keeps_repaint_pending() {
+        let mut popup = PopupPresentation::default();
+        popup.focus_changed(true);
+        assert!(!popup.should_paint(true, true, true, false));
+        popup.activated(false, false); // Activate requests the redraw if focus arrived first.
+        assert!(popup.should_paint(true, true, true, true));
+        popup.focus_changed(false);
+        assert!(!popup.should_paint(true, true, true, true));
+        popup.focus_changed(true);
+        assert!(popup.should_paint(true, true, true, true));
+    }
+
+    #[test]
+    fn platform_hidden_precedes_queued_user_event() {
+        let mut popup = PopupPresentation::default();
+        popup.activated(false, false);
+        popup.focus_changed(true);
+        assert!(popup.should_paint(true, true, true, true));
+        // The D-Bus thread updates the shared flag before the UI processes Hidden.
+        assert!(!popup.should_paint(true, true, true, false));
+        popup.hidden();
+        assert!(!popup.should_paint(true, true, true, false));
+    }
+
+    #[test]
+    fn other_platforms_and_non_resident_wayland_do_not_need_focus() {
+        let mut popup = PopupPresentation::default();
+        assert!(popup.should_paint(false, true, true, false)); // Windows and X11 hidden frames.
+        assert!(popup.should_paint(true, false, true, false)); // Wayland without KWin script.
+        popup.activated(false, false);
+        assert!(popup.should_paint(false, true, true, false));
+        assert!(popup.should_paint(true, false, true, false));
+    }
 }

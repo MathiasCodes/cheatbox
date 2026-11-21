@@ -66,7 +66,9 @@ impl Shared {
     fn notify(&self, event: PlatformEvent) {
         match &event {
             PlatformEvent::Activated { .. } => self.visible.store(true, Ordering::SeqCst),
-            PlatformEvent::Hidden => self.visible.store(false, Ordering::SeqCst),
+            PlatformEvent::Hidden | PlatformEvent::HideRequested { .. } => {
+                self.visible.store(false, Ordering::SeqCst);
+            }
         }
         let notify = self.notify.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(notify) = notify.as_ref() {
@@ -174,7 +176,10 @@ impl PopupControl {
             window.set_visible(true);
             window.set_minimized(false);
             window.focus_window();
-            SHARED.notify(PlatformEvent::Activated { context: None });
+            SHARED.notify(PlatformEvent::Activated {
+                context: None,
+                reuse_focus: false,
+            });
         }
     }
 
