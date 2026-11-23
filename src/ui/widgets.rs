@@ -86,7 +86,8 @@ pub fn suggestion_field(
     if output.accepted.is_some() || response.changed() {
         show_all = false;
     }
-    ui.data_mut(|data| data.insert_temp(show_all_id, show_all && response.has_focus()));
+    let keep_show_all = show_all && response.has_focus();
+    ui.data_mut(|data| data.insert_temp(show_all_id, keep_show_all));
     SuggestionField {
         response,
         is_open: output.is_open,
@@ -217,6 +218,51 @@ mod tests {
             .iter()
             .map(|suggestion| suggestion.insert.as_str())
             .collect()
+    }
+
+    #[test]
+    fn arrow_down_opens_focused_environment_and_category_suggestions() {
+        for (name, choices) in [
+            ("environment", &["Firefox", "Git"][..]),
+            ("category", &["Navigation", "Editing"][..]),
+        ] {
+            let ctx = Context::default();
+            let id = Id::unique(name);
+            let mut value = String::new();
+
+            let first = ctx.run_ui(Default::default(), |ui| {
+                let field = suggestion_field(ui, id, &mut value, choices, "Existing or new");
+                assert!(!field.is_open, "{name} should start closed");
+                field.response.request_focus();
+            });
+            first.drop_without_applying_deltas();
+            assert!(
+                ctx.memory(|memory| memory.has_focus(id)),
+                "{name} has focus"
+            );
+
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: Key::ArrowDown,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let second = ctx.run_ui(input, |ui| {
+                let field = suggestion_field(ui, id, &mut value, choices, "Existing or new");
+                assert!(field.response.has_focus(), "{name} keeps focus");
+                assert!(field.is_open, "{name} suggestions open on ArrowDown");
+            });
+            second.drop_without_applying_deltas();
+            assert_eq!(
+                ctx.data(|data| data.get_temp::<bool>(id.with("show_all"))),
+                Some(true),
+                "{name} remembers that ArrowDown requested all choices"
+            );
+        }
     }
 
     #[test]
