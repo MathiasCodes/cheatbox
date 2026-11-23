@@ -30,16 +30,19 @@ pub enum UserEvent {
     /// class on KDE).
     Activate {
         context: Option<String>,
-        /// KWin cancelled a pending hide before it minimised the popup.
-        reuse_focus: bool,
+        serial: Option<i32>,
+        epoch: i32,
     },
-    /// The platform hid the popup (hotkey); without a resident process the
-    /// application exits unless the edit window is open.
-    Hidden,
-    /// KWin waits for this event to be processed before minimising the popup.
+    /// KWin's active window, independent of potentially delayed winit focus.
     #[cfg(target_os = "linux")]
-    HideForKwin {
-        acknowledged: futures_channel::oneshot::Sender<()>,
+    PopupFocus {
+        active: bool,
+        serial: i32,
+        epoch: i32,
+    },
+    #[cfg(target_os = "linux")]
+    PrepareShow {
+        reply: futures_channel::oneshot::Sender<(i32, bool)>,
     },
     /// A request from the command line of a second instance.
     Request(Request),
@@ -59,25 +62,59 @@ enum WindowKind {
 struct PopupPresentation {
     visible: bool,
     focused: bool,
+    /// A completed frame with keyboard focus in this visibility epoch. KWin's
+    /// active report may recover from a late winit Focused(false) only after
+    /// the popup has actually been shown and safely presented once.
+    painted_with_focus: bool,
 }
 
 impl PopupPresentation {
-    fn activated(&mut self, reuse_focus: bool, has_focus: bool) {
-        self.visible = true;
-        if reuse_focus {
-            // A cancelled hide kept the surface mapped. KWin may not emit a
-            // second Focused(true), so use the window's current keyboard focus.
-            self.focused = has_focus;
+    fn activate_epoch(
+        &mut self,
+        event_epoch: i32,
+        current_epoch: i32,
+        retained_focus: bool,
+    ) -> bool {
+        if event_epoch != current_epoch {
+            return false;
         }
+        self.visible = true;
+        self.focused = retained_focus;
+        true
     }
 
     fn hidden(&mut self) {
         self.visible = false;
         self.focused = false;
+        self.painted_with_focus = false;
     }
 
     fn focus_changed(&mut self, focused: bool) {
         self.focused = focused;
+    }
+
+    fn painted(&mut self) {
+        if self.visible && self.focused {
+            self.painted_with_focus = true;
+        }
+    }
+
+    /// KWin reports true only for its active, unminimised popup. Do not use
+    /// that report to open the gate during a first show or after a local hide:
+    /// only a popup already painted with focus in this epoch can recover.
+    fn kwin_focus(&mut self, active: bool, platform_visible: bool) -> bool {
+        if !active {
+            self.focused = false;
+            // A real compositor focus transition may include minimisation or
+            // restoration. The old frame no longer proves it is safe to swap.
+            self.painted_with_focus = false;
+            return false;
+        }
+        if self.visible && platform_visible && self.painted_with_focus && !self.focused {
+            self.focused = true;
+            return true;
+        }
+        false
     }
 
     /// The first frame maps the popup. Later, do not swap a KWin-managed
@@ -91,6 +128,131 @@ impl PopupPresentation {
         platform_visible: bool,
     ) -> bool {
         !wayland || !resident || !painted || (self.visible && self.focused && platform_visible)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActivationDisposition {
+    Apply,
+    Ignore,
+    Reminimise,
+}
+
+pub(crate) fn activation_disposition(
+    serial: Option<i32>,
+    event_epoch: i32,
+    current_epoch: i32,
+    presentation_visible: bool,
+    latest_serial: Option<i32>,
+) -> ActivationDisposition {
+    if serial.is_some_and(|serial| latest_serial.is_some_and(|latest| serial < latest)) {
+        return ActivationDisposition::Ignore;
+    }
+    if event_epoch != current_epoch {
+        return if presentation_visible {
+            ActivationDisposition::Ignore
+        } else {
+            ActivationDisposition::Reminimise
+        };
+    }
+    ActivationDisposition::Apply
+}
+
+pub(crate) fn handle_activation_disposition(
+    disposition: ActivationDisposition,
+    reminimise: impl FnOnce(),
+) -> bool {
+    match disposition {
+        ActivationDisposition::Apply => false,
+        ActivationDisposition::Ignore => true,
+        ActivationDisposition::Reminimise => {
+            reminimise();
+            true
+        }
+    }
+}
+
+/// Focus-loss timer and KWin's authoritative active-window state. A stale
+/// winit focus event must never hide a popup KWin still considers active.
+#[derive(Default)]
+struct FocusLoss {
+    hide_at: Option<Instant>,
+    kwin_active: Option<bool>,
+    kwin_serial: Option<i32>,
+}
+
+impl FocusLoss {
+    fn stale_serial(&self, serial: i32) -> bool {
+        self.kwin_serial.is_some_and(|latest| serial < latest)
+    }
+
+    fn activated(&mut self, serial: Option<i32>) {
+        if let Some(serial) = serial {
+            if self.kwin_serial.is_some_and(|latest| latest > serial) {
+                // A newer KWin focus loss arrived before this older Activate.
+                return;
+            }
+            // Activate may arrive before its paired PopupFocus(true). It is
+            // itself authoritative for this serial; the paired report is then
+            // safely discarded when it eventually arrives.
+            self.kwin_serial = Some(serial);
+            self.kwin_active = Some(true);
+        }
+        self.hide_at = None;
+    }
+
+    fn requested_show(&mut self, resident: bool) {
+        // Forwarded Show can race a real KWin focus loss. Wait for the KWin
+        // shortcut's new focus report rather than cancelling that hide early.
+        if !resident || self.kwin_active != Some(false) {
+            self.hide_at = None;
+        }
+    }
+
+    fn focused(&mut self, focused: bool, now: Instant, enabled: bool) {
+        if focused {
+            // On KDE a late winit Focused(true) cannot override KWin's newer
+            // report that another window is active. Keep its hide deadline.
+            if self.kwin_active != Some(false) {
+                self.hide_at = None;
+            }
+        } else if enabled {
+            self.hide_at = now.checked_add(FOCUS_LOSS_DELAY);
+        }
+    }
+
+    fn kwin_focus(&mut self, active: bool, serial: i32, now: Instant, enabled: bool) -> bool {
+        if self.kwin_serial.is_some_and(|previous| serial <= previous) {
+            return false;
+        }
+        self.kwin_serial = Some(serial);
+        self.kwin_active = Some(active);
+        if active {
+            self.hide_at = None;
+        } else if enabled && self.hide_at.is_none() {
+            self.hide_at = now.checked_add(FOCUS_LOSS_DELAY);
+        }
+        true
+    }
+
+    fn take_due(
+        &mut self,
+        now: Instant,
+        visible: bool,
+        winit_foreground: bool,
+        resident: bool,
+    ) -> bool {
+        if self.hide_at.is_none_or(|at| now < at) {
+            return false;
+        }
+        self.hide_at = None;
+        visible
+            && if resident {
+                // Unknown is not evidence of focus loss: wait for KWin's message.
+                self.kwin_active == Some(false)
+            } else {
+                !winit_foreground
+            }
     }
 }
 
@@ -115,16 +277,17 @@ pub struct App {
     popup: Popup,
     popup_window: Option<WindowId>,
     popup_presentation: PopupPresentation,
+    visibility_epoch: i32,
     control: Option<PopupControl>,
     /// The edit window, created on demand; at most one exists.
     edit: Option<EditWindow>,
     edit_window: Option<WindowId>,
     /// Title the edit window currently has.
     edit_title: &'static str,
-    /// A request to show or toggle the popup that arrived before its first frame.
+    /// A request to show the popup that arrived before its first frame.
     pending: Option<Request>,
     /// When the popup hides after losing the focus.
-    hide_at: Option<Instant>,
+    focus_loss: FocusLoss,
     /// Fatal error that ended the event loop.
     error: Option<String>,
 }
@@ -139,12 +302,16 @@ impl App {
             popup,
             popup_window: None,
             popup_presentation: PopupPresentation::default(),
+            #[cfg(target_os = "linux")]
+            visibility_epoch: platform::linux_epoch(),
+            #[cfg(not(target_os = "linux"))]
+            visibility_epoch: 0,
             control: None,
             edit: None,
             edit_window: None,
             edit_title: "",
             pending,
-            hide_at: None,
+            focus_loss: FocusLoss::default(),
             error: None,
         }
     }
@@ -185,16 +352,25 @@ impl App {
             let event = match event {
                 PlatformEvent::Activated {
                     context,
-                    reuse_focus,
+                    serial,
+                    epoch,
                 } => UserEvent::Activate {
                     context,
-                    reuse_focus,
+                    serial,
+                    epoch,
                 },
-                PlatformEvent::Hidden => UserEvent::Hidden,
                 #[cfg(target_os = "linux")]
-                PlatformEvent::HideRequested { acknowledged } => {
-                    UserEvent::HideForKwin { acknowledged }
-                }
+                PlatformEvent::PopupFocus {
+                    active,
+                    serial,
+                    epoch,
+                } => UserEvent::PopupFocus {
+                    active,
+                    serial,
+                    epoch,
+                },
+                #[cfg(target_os = "linux")]
+                PlatformEvent::PrepareShow { reply } => UserEvent::PrepareShow { reply },
             };
             if let Ok(proxy) = proxy.lock() {
                 // Fails only when the event loop has exited.
@@ -225,19 +401,21 @@ impl App {
         }
     }
 
-    /// Shows or toggles the popup; deferred until its first frame is painted, so
+    /// Shows the popup; deferred until its first frame is painted, so
     /// no empty window flashes up.
     fn handle_request(&mut self, event_loop: &ActiveEventLoop, request: Request) {
         if request == Request::Quit {
             event_loop.exit();
             return;
         }
+        // KWin confirms an active shortcut without resetting the popup. Do not
+        // override a newer authoritative focus loss while forwarding Show.
+        self.focus_loss.requested_show(platform::is_resident());
         match self.popup_parts() {
             Some((managed, control)) if managed.egui.is_painted() => {
                 let window = managed.egui.window();
                 match request {
                     Request::Show => control.show(window),
-                    Request::Toggle => control.toggle(window),
                     Request::Quit => {}
                 }
             }
@@ -249,28 +427,18 @@ impl App {
     /// activation; other platforms can paint it while hidden. Without a resident
     /// process the application exits unless the edit window is open.
     fn hide_popup(&mut self, event_loop: &ActiveEventLoop) {
+        self.visibility_epoch = self.visibility_epoch.wrapping_add(1);
+        #[cfg(target_os = "linux")]
+        platform::linux_set_visibility(self.visibility_epoch, false);
         self.popup_presentation.hidden();
+
         if !platform::is_resident() && self.edit_window.is_none() {
             event_loop.exit();
             return;
         }
-        self.hide_at = None;
+        self.focus_loss.hide_at = None;
         if let Some((managed, control)) = self.popup_parts() {
             control.hide(managed.egui.window());
-        }
-        self.popup.reset();
-        self.request_popup_redraw();
-    }
-
-    /// Handles an externally requested hide on the UI thread. A KWin hide
-    /// acknowledgement must only be sent after this method returns: any paint
-    /// already running on this thread has then completed or failed.
-    fn platform_hidden(&mut self, event_loop: &ActiveEventLoop) {
-        self.hide_at = None;
-        self.popup_presentation.hidden();
-        if !platform::is_resident() && self.edit_window.is_none() {
-            event_loop.exit();
-            return;
         }
         self.popup.reset();
         self.request_popup_redraw();
@@ -332,6 +500,7 @@ impl App {
                         return;
                     }
                 };
+                self.popup_presentation.painted();
                 if first && let Some(request) = self.pending.take() {
                     self.handle_request(event_loop, request);
                 }
@@ -444,18 +613,6 @@ impl App {
             event_loop.exit();
         }
     }
-
-    /// Hides the popup if the focus loss is confirmed: the popup is still visible
-    /// and another window really is in the foreground.
-    fn hide_after_focus_loss(&mut self, event_loop: &ActiveEventLoop) {
-        let lost = self.popup_parts().is_some_and(|(managed, control)| {
-            let window = managed.egui.window();
-            control.is_visible(window) && !control.is_foreground(window)
-        });
-        if lost {
-            self.hide_popup(event_loop);
-        }
-    }
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -511,7 +668,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(true) if is_popup => {
                 self.popup_presentation.focus_changed(true);
-                self.hide_at = None;
+                self.focus_loss
+                    .focused(true, Instant::now(), self.settings.hide_on_focus_loss);
                 self.popup.focus_search();
                 if self.popup_presentation.visible {
                     // Focus may arrive after Activate's redraw was deferred.
@@ -520,9 +678,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(false) if is_popup => {
                 self.popup_presentation.focus_changed(false);
-                if self.settings.hide_on_focus_loss {
-                    self.hide_at = Instant::now().checked_add(FOCUS_LOSS_DELAY);
-                }
+                self.focus_loss
+                    .focused(false, Instant::now(), self.settings.hide_on_focus_loss);
             }
             WindowEvent::Resized(_) if is_popup => {
                 if let Some((managed, control)) = self.popup_parts() {
@@ -551,36 +708,95 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Activate {
                 context,
-                reuse_focus,
+                serial,
+                epoch,
             } => {
-                self.hide_at = None;
-                let has_focus = self.popup_os_window().is_some_and(Window::has_focus);
-                self.popup_presentation.activated(reuse_focus, has_focus);
+                let event_epoch = if cfg!(target_os = "linux") && platform::is_resident() {
+                    epoch
+                } else {
+                    self.visibility_epoch
+                };
+                let disposition = activation_disposition(
+                    serial,
+                    event_epoch,
+                    self.visibility_epoch,
+                    self.popup_presentation.visible,
+                    self.focus_loss.kwin_serial,
+                );
+                if handle_activation_disposition(disposition, || {
+                    if let Some((managed, control)) = self.popup_parts() {
+                        control.hide(managed.egui.window());
+                    }
+                }) {
+                    return;
+                }
+                let retained_focus = self.popup_os_window().is_some_and(Window::has_focus);
+                if !self.popup_presentation.activate_epoch(
+                    event_epoch,
+                    self.visibility_epoch,
+                    retained_focus,
+                ) {
+                    return;
+                }
+                self.focus_loss.activated(serial);
                 self.popup.activate(context.as_deref());
+                #[cfg(target_os = "linux")]
+                platform::linux_set_visibility(event_epoch, true);
                 self.request_popup_redraw();
             }
-            UserEvent::Hidden => self.platform_hidden(event_loop),
             #[cfg(target_os = "linux")]
-            UserEvent::HideForKwin { acknowledged } => {
-                self.platform_hidden(event_loop);
-                // A reply from the D-Bus service now permits KWin to minimise.
-                let _ = acknowledged.send(());
+            UserEvent::PopupFocus {
+                active,
+                serial,
+                epoch,
+            } => {
+                if epoch != self.visibility_epoch || self.focus_loss.stale_serial(serial) {
+                    return;
+                }
+                if !self.focus_loss.kwin_focus(
+                    active,
+                    serial,
+                    Instant::now(),
+                    self.settings.hide_on_focus_loss,
+                ) {
+                    return;
+                }
+                let platform_visible = self
+                    .popup_parts()
+                    .is_some_and(|(managed, control)| control.is_visible(managed.egui.window()));
+                if self.popup_presentation.kwin_focus(active, platform_visible) {
+                    self.request_popup_redraw();
+                }
             }
             UserEvent::Request(request) => self.handle_request(event_loop, request),
+            #[cfg(target_os = "linux")]
+            UserEvent::PrepareShow { reply } => {
+                let hidden = !self.popup_presentation.visible;
+                let _ = reply.send((self.visibility_epoch, hidden));
+            }
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        if self.hide_at.is_some_and(|at| now >= at) {
-            self.hide_at = None;
-            self.hide_after_focus_loss(event_loop);
+        let visible = self.popup_parts().is_some_and(|(managed, control)| {
+            let window = managed.egui.window();
+            control.is_visible(window) && self.popup_presentation.visible
+        });
+        let foreground = self
+            .popup_parts()
+            .is_some_and(|(managed, control)| control.is_foreground(managed.egui.window()));
+        if self
+            .focus_loss
+            .take_due(now, visible, foreground, platform::is_resident())
+        {
+            self.hide_popup(event_loop);
         }
         let next = self
             .windows
             .values_mut()
             .filter_map(|managed| managed.egui.poll_repaint(now))
-            .chain(self.hide_at)
+            .chain(self.focus_loss.hide_at)
             .min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -601,7 +817,158 @@ fn show_window(window: &Window) {
 
 #[cfg(test)]
 mod tests {
-    use super::PopupPresentation;
+    use super::{
+        ActivationDisposition, FOCUS_LOSS_DELAY, FocusLoss, PopupPresentation,
+        activation_disposition, handle_activation_disposition,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn hide_epoch_rejects_late_activation_and_requires_actual_focus_after_reshow() {
+        let mut popup = PopupPresentation::default();
+        let mut epoch = 0;
+        assert!(popup.activate_epoch(0, epoch, false));
+        popup.hidden(); // Esc increments epoch before the surface is minimised.
+        assert!(!popup.visible); // PrepareShow reports hidden from this UI-owned state.
+        epoch += 1;
+        assert!(!popup.activate_epoch(0, epoch, true)); // Queued Activate from before Esc.
+        assert!(!popup.should_paint(true, true, true, false)); // Queued redraw is safe.
+        assert!(popup.activate_epoch(1, epoch, false)); // Restored, but no compositor focus yet.
+        assert!(!popup.should_paint(true, true, true, true));
+        popup.focus_changed(true); // Only a real winit focus event opens the paint gate.
+        assert!(popup.should_paint(true, true, true, true));
+    }
+
+    #[test]
+    fn rapid_reshow_paints_with_genuinely_retained_winit_focus() {
+        let mut popup = PopupPresentation::default();
+        popup.focus_changed(true);
+        popup.hidden();
+        assert!(popup.activate_epoch(3, 3, true)); // Snapshot from Window::has_focus().
+        assert!(popup.should_paint(true, true, true, true));
+    }
+
+    #[test]
+    fn active_repeat_reopens_painted_popup_gate_but_never_first_show_or_hidden_gate() {
+        let now = Instant::now();
+        let mut popup = PopupPresentation::default();
+        let mut loss = FocusLoss::default();
+        assert!(popup.activate_epoch(0, 0, false));
+        assert!(loss.kwin_focus(true, 1, now, true));
+        assert!(!popup.kwin_focus(true, true)); // First show still awaits winit focus.
+        assert!(!popup.should_paint(true, true, true, true));
+        popup.focus_changed(true);
+        assert!(popup.should_paint(true, true, true, true));
+        popup.painted(); // Only a successfully presented frame establishes trust.
+
+        popup.focus_changed(false); // Delayed winit event while KWin remains active.
+        loss.focused(false, now, true);
+        assert!(!popup.should_paint(true, true, true, true));
+        assert!(loss.kwin_focus(true, 2, now, true)); // Repeat: no Activate.
+        assert!(popup.kwin_focus(true, true)); // Requests a new redraw.
+        assert!(popup.should_paint(true, true, true, true));
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+
+        popup.focus_changed(false);
+        assert!(loss.kwin_focus(true, 3, now, true));
+        assert!(!popup.kwin_focus(true, false)); // Shared visibility is authoritative.
+        assert!(!popup.should_paint(true, true, true, false));
+        popup.hidden();
+        assert!(loss.kwin_focus(true, 4, now, true));
+        assert!(!popup.kwin_focus(true, true)); // Old paint proof died with hide.
+        assert!(!popup.should_paint(true, true, true, true));
+        assert!(popup.activate_epoch(1, 1, false));
+        assert!(!popup.kwin_focus(true, true)); // Restored but not winit-focused.
+        assert!(!popup.should_paint(true, true, true, true));
+    }
+
+    #[test]
+    fn genuine_kwin_focus_loss_still_hides_painted_popup_after_delay() {
+        let now = Instant::now();
+        let mut popup = PopupPresentation::default();
+        let mut loss = FocusLoss::default();
+        assert!(popup.activate_epoch(0, 0, true));
+        popup.painted();
+        assert!(loss.kwin_focus(true, 1, now, true));
+        assert!(loss.kwin_focus(false, 2, now, true));
+        assert!(!popup.kwin_focus(false, true));
+        assert!(!popup.should_paint(true, true, true, true));
+        assert!(loss.kwin_focus(true, 3, now, true));
+        assert!(!popup.kwin_focus(true, true)); // Restore requires fresh winit focus.
+        assert!(!popup.should_paint(true, true, true, true));
+        assert!(loss.kwin_focus(false, 4, now, true)); // Real loss still schedules hide.
+        assert!(!popup.kwin_focus(false, true));
+        assert!(!loss.take_due(
+            now + FOCUS_LOSS_DELAY - Duration::from_millis(1),
+            true,
+            true,
+            true
+        ));
+        assert!(loss.take_due(now + FOCUS_LOSS_DELAY, true, true, true));
+    }
+
+    #[test]
+    fn older_same_epoch_activate_is_rejected_before_ui_mutations() {
+        let mut popup = PopupPresentation::default();
+        let context = Some("current-context");
+        let disposition = activation_disposition(Some(1), 5, 5, false, Some(2));
+        if disposition == ActivationDisposition::Apply {
+            popup.activate_epoch(5, 5, true);
+        }
+        assert_eq!(disposition, ActivationDisposition::Ignore);
+        assert!(!popup.visible);
+        assert!(!popup.focused);
+        assert_eq!(context, Some("current-context"));
+    }
+
+    #[test]
+    fn late_old_activation_reminimises_only_when_no_new_show_is_visible() {
+        let mut presentation = PopupPresentation::default();
+        let mut epoch = 4;
+        assert_eq!(
+            activation_disposition(Some(1), 4, epoch, presentation.visible, None),
+            ActivationDisposition::Apply
+        );
+        assert!(presentation.activate_epoch(4, epoch, false));
+
+        presentation.hidden(); // Esc runs before the D-Bus callback's Activate.
+        epoch += 1;
+        let mut physically_minimised = false; // The delayed KWin callback already restored it.
+        assert!(handle_activation_disposition(
+            activation_disposition(Some(1), 4, epoch, presentation.visible, Some(1)),
+            || physically_minimised = true
+        ));
+        assert!(
+            physically_minimised,
+            "stale callback must be compensated by minimise"
+        );
+        assert!(!presentation.visible);
+
+        // A valid new show wins; the same stale callback must not minimise it.
+        physically_minimised = false;
+        assert_eq!(
+            activation_disposition(Some(2), epoch, epoch, presentation.visible, Some(1)),
+            ActivationDisposition::Apply
+        );
+        assert!(presentation.activate_epoch(epoch, epoch, false));
+        assert!(handle_activation_disposition(
+            activation_disposition(Some(1), 4, epoch, presentation.visible, Some(2)),
+            || physically_minimised = true
+        ));
+        assert!(!physically_minimised);
+        assert!(presentation.visible);
+    }
+
+    #[test]
+    fn hide_after_activation_invalidates_the_inverse_event_order() {
+        let mut popup = PopupPresentation::default();
+        let mut epoch = 7;
+        assert!(popup.activate_epoch(7, epoch, false));
+        popup.hidden();
+        epoch += 1;
+        assert!(!popup.activate_epoch(7, epoch, true));
+        assert!(!popup.should_paint(true, true, true, false));
+    }
 
     #[test]
     fn first_frame_is_painted_before_activation() {
@@ -613,33 +980,141 @@ mod tests {
     #[test]
     fn activation_before_focus_does_not_present_while_minimised() {
         let mut popup = PopupPresentation::default();
-        popup.activated(false, false); // The D-Bus message can precede Wayland focus.
+        assert!(popup.activate_epoch(0, 0, false)); // D-Bus precedes winit focus.
         assert!(!popup.should_paint(true, true, true, true));
         popup.focus_changed(true); // Focus requests a fresh redraw.
         assert!(popup.should_paint(true, true, true, true));
         popup.hidden(); // A queued redraw after minimising must be discarded.
         assert!(!popup.should_paint(true, true, true, false));
-        popup.activated(false, false);
+        assert_eq!(
+            activation_disposition(None, 0, 1, popup.visible, None),
+            ActivationDisposition::Reminimise
+        );
         assert!(!popup.should_paint(true, true, true, true)); // No stale focus from before hide.
+        assert!(popup.activate_epoch(1, 1, false)); // Fresh activation, no focus yet.
+        assert!(!popup.should_paint(true, true, true, true));
         popup.focus_changed(true);
         assert!(popup.should_paint(true, true, true, true));
     }
 
     #[test]
-    fn cancelled_hide_reuses_unchanged_real_focus_without_another_focus_event() {
-        let mut popup = PopupPresentation::default();
-        popup.activated(false, false);
-        popup.focus_changed(true);
-        popup.hidden(); // Handled on the UI thread, but KWin has not minimised.
-        assert!(!popup.should_paint(true, true, true, false));
-        popup.activated(true, true); // KWin cancelled the hide; winit still has focus.
-        assert!(popup.should_paint(true, true, true, true));
-        // Do not infer focus from the cancellation if the window actually lost it.
-        popup.hidden();
-        popup.activated(true, false);
-        assert!(!popup.should_paint(true, true, true, true));
-        popup.focus_changed(true);
-        assert!(popup.should_paint(true, true, true, true));
+    fn active_kwin_shortcut_survives_focus_loss_before_and_after_shortcut() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.kwin_focus(true, 1, now, true);
+        loss.focused(false, now, true); // Stale winit focus before shortcut.
+        loss.kwin_focus(true, 2, now, true); // Shortcut: no Activate or reset.
+        loss.focused(false, now, true); // Or winit focus arrives after shortcut.
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+        loss.kwin_focus(false, 3, now + FOCUS_LOSS_DELAY, true);
+        assert!(loss.take_due(now + 2 * FOCUS_LOSS_DELAY, true, true, true));
+    }
+
+    #[test]
+    fn kwin_focus_loss_survives_stale_winit_focus_gain() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.kwin_focus(true, 1, now, true);
+        loss.kwin_focus(false, 2, now, true); // Genuine KWin focus loss starts timer.
+        loss.focused(true, now, true); // Stale winit Focused(true); no later events.
+        assert_eq!(loss.hide_at, now.checked_add(FOCUS_LOSS_DELAY));
+        assert!(loss.take_due(now + FOCUS_LOSS_DELAY, true, true, true));
+
+        // Inverse order: a show-only shortcut restores KWin active status and
+        // must cancel the timer even when winit still reports focus loss.
+        loss.kwin_focus(false, 3, now, true);
+        loss.kwin_focus(true, 4, now, true);
+        loss.focused(false, now, true);
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+    }
+
+    #[test]
+    fn older_activate_cannot_cancel_newer_kwin_focus_loss() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.kwin_focus(true, 1, now, true); // Paired with Activate(1).
+        loss.kwin_focus(false, 2, now, true); // Genuine focus loss arrives first.
+        loss.activated(Some(1)); // Outer ActivationDisposition must reject all UI mutation.
+        assert_eq!(loss.kwin_serial, Some(2));
+        assert_eq!(loss.kwin_active, Some(false));
+        assert_eq!(loss.hide_at, now.checked_add(FOCUS_LOSS_DELAY));
+        assert!(loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+    }
+
+    #[test]
+    fn new_activate_before_its_focus_report_cancels_older_hide() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.kwin_focus(false, 1, now, true);
+        loss.activated(Some(2)); // Activate overtakes its PopupFocus(true).
+        assert_eq!(loss.kwin_serial, Some(2));
+        assert_eq!(loss.kwin_active, Some(true));
+        assert_eq!(loss.hide_at, None);
+        loss.kwin_focus(true, 2, now, true); // Paired report, delivered late.
+        loss.kwin_focus(false, 1, now, true); // Older false is ignored.
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+        loss.kwin_focus(false, 3, now, true); // Genuine newer loss still hides.
+        assert!(loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+    }
+
+    #[test]
+    fn forwarded_show_waits_for_kwin_and_nonresident_activation_still_cancels() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.kwin_focus(false, 2, now, true);
+        loss.requested_show(true); // Forwarded Show precedes script callback.
+        loss.focused(true, now, true); // Stale winit focus gain cannot cancel.
+        loss.activated(Some(1)); // Nor can a delayed older activation.
+        assert!(loss.take_due(now + FOCUS_LOSS_DELAY, true, true, true));
+
+        loss.kwin_focus(false, 3, now, true);
+        loss.requested_show(true);
+        loss.activated(Some(4)); // The new script show cancels the hide.
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+
+        let mut nonresident = FocusLoss::default();
+        nonresident.focused(false, now, true);
+        nonresident.requested_show(false);
+        assert!(!nonresident.take_due(now + FOCUS_LOSS_DELAY, true, false, false));
+        nonresident.focused(false, now, true);
+        nonresident.activated(None); // Windows and other Wayland desktops.
+        assert!(!nonresident.take_due(now + FOCUS_LOSS_DELAY, true, false, false));
+    }
+
+    #[test]
+    fn kwin_report_can_arrive_after_timeout_and_out_of_order() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.focused(false, now, true);
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
+        loss.kwin_focus(false, 2, now + FOCUS_LOSS_DELAY, true);
+        loss.kwin_focus(true, 1, now + FOCUS_LOSS_DELAY, true);
+        assert!(loss.take_due(now + 2 * FOCUS_LOSS_DELAY, true, false, true));
+        loss.kwin_focus(true, 3, now + 2 * FOCUS_LOSS_DELAY, true);
+        loss.focused(false, now + 2 * FOCUS_LOSS_DELAY, true);
+        assert!(!loss.take_due(now + 3 * FOCUS_LOSS_DELAY, true, false, true));
+    }
+
+    #[test]
+    fn non_resident_focus_loss_still_checks_foreground() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.focused(false, now, true);
+        loss.focused(true, now, true); // Windows/generic focus gain cancels the hide.
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, false));
+        loss.focused(false, now, true);
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, true, false));
+        loss.focused(false, now, true);
+        assert!(loss.take_due(now + FOCUS_LOSS_DELAY, true, false, false));
+    }
+
+    #[test]
+    fn disabled_focus_loss_does_not_hide_on_kwin_or_winit_events() {
+        let now = Instant::now();
+        let mut loss = FocusLoss::default();
+        loss.kwin_focus(false, 1, now, false);
+        loss.focused(false, now, false);
+        assert!(!loss.take_due(now + FOCUS_LOSS_DELAY, true, false, true));
     }
 
     #[test]
@@ -647,7 +1122,7 @@ mod tests {
         let mut popup = PopupPresentation::default();
         popup.focus_changed(true);
         assert!(!popup.should_paint(true, true, true, false));
-        popup.activated(false, false); // Activate requests the redraw if focus arrived first.
+        assert!(popup.activate_epoch(0, 0, true)); // Real winit focus was retained.
         assert!(popup.should_paint(true, true, true, true));
         popup.focus_changed(false);
         assert!(!popup.should_paint(true, true, true, true));
@@ -656,12 +1131,12 @@ mod tests {
     }
 
     #[test]
-    fn platform_hidden_precedes_queued_user_event() {
+    fn hidden_surface_skips_queued_repaint() {
         let mut popup = PopupPresentation::default();
-        popup.activated(false, false);
+        assert!(popup.activate_epoch(0, 0, false));
         popup.focus_changed(true);
         assert!(popup.should_paint(true, true, true, true));
-        // The D-Bus thread updates the shared flag before the UI processes Hidden.
+        // No queued redraw may swap buffers on a hidden Wayland surface.
         assert!(!popup.should_paint(true, true, true, false));
         popup.hidden();
         assert!(!popup.should_paint(true, true, true, false));
@@ -672,7 +1147,7 @@ mod tests {
         let mut popup = PopupPresentation::default();
         assert!(popup.should_paint(false, true, true, false)); // Windows and X11 hidden frames.
         assert!(popup.should_paint(true, false, true, false)); // Wayland without KWin script.
-        popup.activated(false, false);
+        assert!(popup.activate_epoch(0, 0, false));
         assert!(popup.should_paint(false, true, true, false));
         assert!(popup.should_paint(true, false, true, false));
     }

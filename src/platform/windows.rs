@@ -55,18 +55,12 @@ impl Shared {
         win32::foreground_window() == self.hwnd
     }
 
-    fn toggle(&self) {
-        if self.is_visible() && self.is_foreground() {
-            self.hide();
-            (self.notify)(PlatformEvent::Hidden);
-        } else {
-            self.show();
-        }
-    }
-
     /// Records the foreground application, centres the popup on its monitor, shows
     /// and activates the popup and reports the activation.
     fn show(&self) {
+        if !needs_activation(self.is_visible(), self.is_foreground()) {
+            return;
+        }
         let foreground = win32::foreground_window();
         let other = foreground != 0 && foreground != self.hwnd;
         let context = if other {
@@ -79,7 +73,8 @@ impl Shared {
         win32::set_foreground(self.hwnd);
         (self.notify)(PlatformEvent::Activated {
             context,
-            reuse_focus: false,
+            serial: None,
+            epoch: 0,
         });
     }
 
@@ -116,6 +111,11 @@ impl Shared {
             win32::move_window(self.hwnd, x, y);
         }
     }
+}
+
+/// An already foreground popup keeps its search and context on repeated shows.
+fn needs_activation(visible: bool, foreground: bool) -> bool {
+    !visible || !foreground
 }
 
 /// Shows and hides the popup window and owns the global hotkey.
@@ -164,10 +164,6 @@ impl PopupControl {
         self.shared.show();
     }
 
-    pub fn toggle(&self, _window: &Window) {
-        self.shared.toggle();
-    }
-
     pub fn hide(&self, _window: &Window) {
         self.shared.hide();
     }
@@ -188,7 +184,7 @@ impl PopupControl {
     }
 }
 
-/// Registers the hotkey; the handler toggles the popup directly on the hotkey
+/// Registers the hotkey; the handler shows the popup directly on the hotkey
 /// event, outside the UI update.
 fn register_hotkey(setting: &str, shared: &Arc<Shared>) -> Result<GlobalHotKeyManager, String> {
     let hotkey = hotkey::parse_hotkey(setting)?;
@@ -201,7 +197,7 @@ fn register_hotkey(setting: &str, shared: &Arc<Shared>) -> Result<GlobalHotKeyMa
     let shared = Arc::clone(shared);
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.id() == id && event.state() == HotKeyState::Pressed {
-            shared.toggle();
+            shared.show();
         }
     }));
     Ok(manager)
@@ -227,6 +223,14 @@ fn centred(area: Rect, width: i32, height: i32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_show_does_not_reactivate_but_background_or_hidden_does() {
+        assert!(!needs_activation(true, true));
+        assert!(needs_activation(true, false));
+        assert!(needs_activation(false, true));
+        assert!(needs_activation(false, false));
+    }
 
     fn area(left: i32, top: i32, width: i32, height: i32) -> Rect {
         Rect {

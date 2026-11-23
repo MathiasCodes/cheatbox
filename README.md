@@ -11,14 +11,15 @@ The behaviour, the data format and the design decisions are described in the [te
 |---|---|
 | Windows 11 | Full support |
 | KDE Plasma 6 on Wayland | Full support through a KWin script that Cheatbox loads itself at start-up |
-| Other Wayland desktops | Basic: bind a desktop shortcut to `cheatbox toggle`; no context filter, no window placement |
+| Other Wayland desktops | Basic: bind a desktop shortcut to `cheatbox show`; no context filter, no window placement |
 
 ## Usage
 
 Start `cheatbox`, for example at login; it stays in the background with the popup hidden.
 
-- `Win+Y` (Windows) or `Meta+Y` (KDE) shows and hides the popup.
+- `Win+Y` (Windows) or `Meta+Y` (KDE) shows or brings the popup forward; pressing it again while the popup is active leaves the search and context unchanged. Use `Esc` to hide it.
   On KDE the shortcut is changed in the system settings ("Cheatbox: show popup").
+  On KDE an active repeat also resumes redraws if a delayed focus-loss event stopped them; a newly shown or minimised popup still waits for focus before painting.
 - Type to search; several words narrow the result.
 - If the application in the foreground is declared in an environment's `detect` section, the list is restricted to that environment.
   `Backspace` in the empty search field removes this context filter.
@@ -31,11 +32,10 @@ Start `cheatbox`, for example at login; it stays in the background with the popu
 | Command | Action |
 |---|---|
 | `cheatbox` | Start in the background; if already running, show the popup |
-| `cheatbox show` | Show the popup |
-| `cheatbox toggle` | Show or hide the popup |
+| `cheatbox show` | Show or bring forward the popup; leave it unchanged if already active |
 | `cheatbox quit` | Ask the running instance to exit |
 
-`show` and `toggle` start Cheatbox first if it is not running.
+`show` starts Cheatbox first if it is not running. On other Wayland desktops, bind your desktop shortcut to `cheatbox show`.
 
 ## Data
 

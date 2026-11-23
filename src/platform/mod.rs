@@ -21,6 +21,10 @@ use linux as imp;
 
 #[cfg(target_os = "linux")]
 pub use imp::APP_ID;
+#[cfg(target_os = "linux")]
+pub use imp::set_visibility as linux_set_visibility;
+#[cfg(target_os = "linux")]
+pub use imp::visibility_epoch as linux_epoch;
 pub use imp::{
     InstanceGuard, PopupControl, acquire_instance, attach_console, focus_window, forward,
     is_resident, start_request_server,
@@ -32,7 +36,6 @@ pub use imp::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Show,
-    Toggle,
     Quit,
 }
 
@@ -41,13 +44,12 @@ impl Request {
     pub fn name(self) -> &'static str {
         match self {
             Request::Show => "show",
-            Request::Toggle => "toggle",
             Request::Quit => "quit",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Request> {
-        [Request::Show, Request::Toggle, Request::Quit]
+        [Request::Show, Request::Quit]
             .into_iter()
             .find(|request| request.name() == name)
     }
@@ -68,21 +70,27 @@ impl Request {
 /// What the platform reports to the application.
 #[derive(Debug)]
 pub enum PlatformEvent {
+    #[cfg(target_os = "linux")]
+    PrepareShow {
+        reply: futures_channel::oneshot::Sender<(i32, bool)>,
+    },
     /// The popup was shown. `context` identifies the application that was in the
     /// foreground before: the process image name on Windows, for example `Code.exe`,
-    /// the window resource class on KDE, for example `code`. `reuse_focus` is
-    /// true only when KWin cancels a pending hide before minimising the popup.
+    /// the window resource class on KDE, for example `code`.
     Activated {
         context: Option<String>,
-        reuse_focus: bool,
+        /// KWin's sequence number shared with the preceding PopupFocus(true).
+        /// Other platforms do not send one.
+        serial: Option<i32>,
+        epoch: i32,
     },
-    /// The platform hid the popup, for example on the hotkey.
-    Hidden,
-    /// KWin requests a hide; acknowledge only after the UI has finished any
-    /// in-flight paint and handled the event, before KWin minimises the popup.
+    /// KWin reports its authoritative active-window state. Sequence numbers
+    /// reject notifications delivered out of order across D-Bus connections.
     #[cfg(target_os = "linux")]
-    HideRequested {
-        acknowledged: futures_channel::oneshot::Sender<()>,
+    PopupFocus {
+        active: bool,
+        serial: i32,
+        epoch: i32,
     },
 }
 
@@ -101,10 +109,10 @@ mod tests {
 
     #[test]
     fn request_lines_round_trip() {
-        for request in [Request::Show, Request::Toggle, Request::Quit] {
+        for request in [Request::Show, Request::Quit] {
             assert_eq!(Request::parse_line(&request.to_line()), Some(request));
         }
-        assert_eq!(Request::to_line(Request::Toggle), "toggle\n");
+        assert_eq!(Request::parse_line("toggle\n"), None);
         assert_eq!(Request::parse_line(" show\r\n"), Some(Request::Show));
         assert_eq!(Request::parse_line("Show"), None);
         assert_eq!(Request::parse_line(""), None);

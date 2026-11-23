@@ -1,6 +1,10 @@
 //! egui user interface on an own integration of winit, egui-winit and egui_glow.
 
 mod app;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use app::{
+    ActivationDisposition, activation_disposition, handle_activation_disposition,
+};
 mod display;
 mod edit_window;
 mod egui_window;

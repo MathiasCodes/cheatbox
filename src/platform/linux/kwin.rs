@@ -148,7 +148,7 @@ mod tests {
     fn script_restores_and_focuses_before_reporting_activation() {
         let text = script_text();
         let show = text
-            .split("function show(popup) {")
+            .split("function show(popup, epoch) {")
             .nth(1)
             .expect("show function")
             .split("\n}")
@@ -160,23 +160,17 @@ mod tests {
         assert!(
             position("workspace.activeWindow = popup;") < position("\"Activate\", resourceClass")
         );
-        assert!(show.contains("\"Activate\", resourceClass, reuseFocus"));
+        assert!(show.contains("reportFocus(true, epoch);"));
+        assert!(text.contains("\"PopupFocus\", active, serial, epoch"));
+        assert!(show.contains("\"Activate\", resourceClass, serial, epoch"));
     }
 
     #[test]
-    fn script_waits_for_hidden_acknowledgement_before_minimising() {
+    fn script_uses_kwin_activation_signal_and_no_longer_sends_hidden() {
         let text = script_text();
-        let hide = text
-            .split("function hide(popup) {")
-            .nth(1)
-            .expect("hide function")
-            .split("\n}")
-            .next()
-            .expect("hide body");
-        assert!(
-            hide.contains("callDBus(SERVICE, OBJECT_PATH, INTERFACE, \"Hidden\", function () {")
-        );
-        assert!(hide.contains("if (generation === visibilityGeneration) {"));
-        assert!(hide.find("\"Hidden\"").unwrap() < hide.find("popup.minimized = true;").unwrap());
+        assert!(text.contains("workspace.windowActivated.connect(function (window) {"));
+        assert!(text.contains("reportFocus(isPopup(window) && !window.minimized, currentEpoch);"));
+        assert!(text.contains("\"PrepareShow\", function (epoch, hidden)"));
+        assert!(!text.contains("\"Hidden\""));
     }
 }

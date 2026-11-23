@@ -23,7 +23,7 @@ It replaces the earlier terminal UI design and the Go/Wails implementation, whic
 |Full support through a KWin script, see <<kde-integration,KDE integration>>.
 
 |Other Wayland desktops
-|Basic support: the user binds a desktop shortcut to `cheatbox toggle`; no context filter, no window placement.
+|Basic support: the user binds a desktop shortcut to `cheatbox show`; no context filter, no window placement.
 Cheatbox is not resident there, see <<process-model,process model>>.
 
 |X11
@@ -44,12 +44,12 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 
 *Opening and closing*:
 
-* A global hotkey toggles the popup.
+* A global hotkey shows the popup or brings it to the foreground. Pressing it again while the popup is active does not hide it, reload data or reset search and context; use `Esc` to hide it.
   The default is `Win+Y` on Windows and `Meta+Y` on KDE.
   On KDE it is changed in the system settings, where it is listed as "Cheatbox: show popup".
 * The popup closes on `Esc`, after an entry has been used and, unless `hide_on_focus_loss` is disabled, when it loses focus.
 * Focus loss hides the popup only after a short delay, because focus changes are reported several times in quick succession.
-  A new activation cancels a pending hide.
+  On KDE, KWin's active-window notification must confirm that another window is active; a stale winit `Focused(false)` alone cannot hide it. A new activation or active shortcut cancels a pending hide, including when winit delivers `Focused(false)` after the shortcut.
 * Data files are reloaded every time the popup opens, so changes made in an editor are picked up without a restart.
 
 *Search*:
@@ -243,20 +243,20 @@ Cheatbox is a single executable.
 The user interface uses egui on a custom integration of winit, egui-winit and egui_glow instead of eframe.
 Cheatbox owns the event loop: it receives every winit event, passes it on to egui and hands raw keyboard events to the shortcut editor while it records.
 It also decides when windows are repainted. The first frame is painted even while hidden, so the windows can be shown without an empty frame (and the popup can be mapped on Wayland).
-After that, a KDE-managed Wayland popup is repainted only when it has both been activated and received keyboard focus. Repaint requests while it is minimised are deferred because swapping its buffers can block the event loop.
-The KWin script captures the previous active window before restoring and focusing the popup, then reports activation. Since D-Bus notification and Wayland focus may arrive in either order, activation requests a redraw and a subsequent focus event requests another; the first redraw after both have arrived paints the current content. If a hide is cancelled before minimisation, the surface can remain focused without another focus event. In that case activation explicitly checks the window's current focus and repaints if it is still focused; a normal minimise-and-restore still waits for focus.
-When the script hides the popup, it waits for Cheatbox to acknowledge `Hidden` before minimising it. The D-Bus handler awaits the UI event loop without blocking its thread; the UI finishes any current paint, handles the hide and then acknowledges it. D-Bus methods are handled in arrival order so a rapid show cannot overtake a pending hide. Later queued redraws are skipped while hidden. This ordering cannot interrupt a swap that has already blocked for another reason.
-While the acknowledgement is pending, another shortcut restores the popup instead of requesting a second hide. If the D-Bus hide call fails without a callback, the window remains shown; another shortcut retries showing it rather than leaving the script stuck in its pending-hide state.
+After its first frame, a KDE-managed Wayland popup is repainted only when the UI and platform consider it visible and focus is established. On first show or after a local hide, KWin's active-window report alone never opens the paint gate: a retained `Window::has_focus()` value on reshow or a real winit `Focused(true)` event is required. Once the popup has successfully painted with focus in the current visibility epoch, a newer KWin report that it is active and unminimised can restore the paint gate after a stale winit `Focused(false)` and request a redraw without reloading search or context. This proof is cleared on hide or a KWin report that another window is active; an out-of-order report does not restore it. Repaint requests while the surface is minimised are deferred because swapping its buffers can block the event loop.
+Before acting on a shortcut, the KWin script obtains two UI-thread `PrepareShow` snapshots; it rejects superseded callbacks and a decision whose epoch changes between snapshots. The reply includes the current visibility epoch and hidden state, so a fresh shortcut restores even if KWin still considers the popup active. A late old-epoch `Activate` is discarded; if the UI is still hidden, Cheatbox re-minimises the surface without advancing the epoch. If a newer valid show is already visible, it is left alone. An active shortcut preserves the current search and context.
+The script reports KWin's active-window state on `windowActivated` and every shortcut. UI visibility epochs reject reports from before a hide; monotonically increasing serials reject out-of-order focus reports. `Activate` carries the same serial and epoch as its paired `PopupFocus(true)`. On KDE, a focus-loss timer can hide only when KWin last reported another active window; an unknown state is not evidence of focus loss. A real focus change schedules a new delay even if winit never reports it.
+Local hides (including `Esc`, `Enter` and focus loss) increment the UI visibility epoch before minimising. A subsequent `PrepareShow` reply therefore reports the new epoch and hidden state.
 Windows, X11 and non-resident Wayland desktops retain their existing repaint behaviour without a focus requirement.
 
 [[process-model]]
 === Process model
 
 * Only one instance runs per user session.
-  A second start (for example `cheatbox toggle`) forwards its request to the running instance and exits.
+  A second start (for example `cheatbox show`) forwards its request to the running instance and exits.
 * On Windows a named mutex ensures a single instance; requests are forwarded through a named pipe.
   The mutex is `Local\Cheatbox.Instance`, the pipe `\\.\pipe\Cheatbox.<session id>`, because pipe names are not per session.
-  A request is one line with the command name (`show`, `toggle` or `quit`); the pipe rejects remote clients.
+  A request is one line with the command name (`show` or `quit`); the pipe rejects remote clients.
 * The forwarding instance allows the running instance to take the foreground (`AllowSetForegroundWindow`), so the popup gets the focus when it is shown from a terminal or a desktop shortcut.
 * On Linux the well-known D-Bus name ensures a single instance; requests are D-Bus method calls.
   The name is requested without allowing replacement and without queueing, because by default a second instance would take the name over.
@@ -277,14 +277,17 @@ Windows, X11 and non-resident Wayland desktops retain their existing repaint beh
 |Interface
 |`io.github.cheatbox.Cheatbox`
 
-|`Activate(s resource_class, b reuse_focus)`
-|Called by the KWin script when it shows the popup; the resource class is that of the window that was active before, empty if there was none. `reuse_focus` is true only if a pending hide was cancelled before minimisation.
+|`PrepareShow() -> (i epoch, b hidden)`
+|Called asynchronously by the KWin script before every shortcut decision. The UI event loop replies with its current visibility epoch and hidden state; the D-Bus handler awaits a oneshot acknowledgement without blocking the UI or D-Bus runtime.
 
-|`Hidden()`
-|Called by the KWin script before minimising the popup; its reply waits until the UI event loop has processed the hide.
+|`Activate(s resource_class, i serial, i epoch)`
+|Called by the KWin script when it shows the popup; the resource class is that of the window that was active before, empty if there was none. The serial is shared with its `PopupFocus(true)` report and the epoch identifies the UI visibility generation.
 
-|`Show()`, `Toggle()`, `Quit()`
-|Requests of a second instance: `cheatbox show`, `toggle` and `quit`.
+|`PopupFocus(b active, i serial, i epoch)`
+|KWin reports whether its active window is the unminimised popup, with a monotonically increasing sequence number and the UI visibility epoch so delayed messages cannot override newer decisions. Also called on an active shortcut without reactivating or resetting the popup.
+
+|`Show()`, `Quit()`
+|Requests of a second instance: `cheatbox show` and `quit`.
 |===
 
 The service runs on its own thread, because zbus 6 has no blocking API.
@@ -301,10 +304,7 @@ Calls made by Cheatbox itself (forwarding a request, loading the KWin script, tr
 If an instance is already running, the popup is shown instead.
 
 |`cheatbox show`
-|Shows the popup; starts the instance first if none is running.
-
-|`cheatbox toggle`
-|Shows or hides the popup; starts the instance first if none is running.
+|Shows or brings forward the popup without resetting it if already active; starts the instance first if none is running.
 
 |`cheatbox quit`
 |Asks the running instance to exit.
@@ -316,7 +316,7 @@ If an instance is already running, the popup is shown instead.
 Cheatbox is resident on Windows and on KDE with the KWin script loaded.
 Elsewhere it is not: the popup is shown at start and the process exits when the popup closes, unless the edit window is open.
 This applies to other Wayland desktops, because a Wayland client cannot hide, restore or focus its own window, and to KDE when the KWin script cannot be loaded.
-On Linux the single instance still applies, so a second `cheatbox toggle` closes the popup.
+On Linux the single instance still applies; a second `cheatbox show` brings the popup forward without closing it.
 
 === Windows integration
 
@@ -331,6 +331,7 @@ On Linux the single instance still applies, so a second `cheatbox toggle` closes
 * The popup is not shown in the task bar.
 * The popup is cleared when it is hidden and painted while hidden, so it never shows stale content.
 * The hotkey handler runs outside the UI update, directly on the hotkey event.
+  An already visible foreground popup is left unchanged; a visible background popup is activated and a hidden popup is shown.
 * Windows reports focus changes several times in quick succession after start-up and after showing the window.
   Before hiding on focus loss, Cheatbox checks that another window really is in the foreground.
 
@@ -352,20 +353,22 @@ Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no ins
 *The KWin script*:
 
 * registers the global shortcut with `registerShortcut` under the name `Cheatbox Show Popup`, shown as "Cheatbox: show popup", with the default `Meta+Y`, so it can be changed in the KDE system settings;
-* on the shortcut, reads the resource class of the active window (for example `code`), restores the Cheatbox window, centres it on the mouse cursor within the work area of the cursor's screen, activates it, and then passes the captured resource class to Cheatbox with `Activate`;
-* calls `Hidden` when the shortcut is pressed while the popup is active, and minimises it after the UI has handled the hide and the D-Bus call succeeds; a second shortcut during the wait shows the popup instead;
+* on every shortcut, calls `PrepareShow` and waits asynchronously for the UI visibility epoch and hidden state before deciding what to do;
+* if Cheatbox reports hidden, restores the popup even when KWin still considers it active; otherwise leaves an already active popup unchanged (without resetting search or context), or activates a background popup;
+* when showing, captures the previously active resource class, restores and centres the popup, then reports `PopupFocus` and `Activate` with the same monotonically increasing KWin serial and UI visibility epoch;
+* reports its active-window state on `windowActivated`; Cheatbox rejects focus and activation reports from an older hide epoch before applying them;
 * sets the Cheatbox window to stay above other windows and hides it from the task bar, the pager and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded;
 * minimises the window when it appears, so the resident instance starts hidden, unless the popup was asked for before the window existed;
 * manages only the popup, identified by the resource class `cheatbox`; the edit window (`cheatbox-edit`) is a regular window.
 
 Activation through the script is not blocked by KWin's focus stealing prevention.
 Cheatbox hides the popup itself by minimising its window.
-Wayland does not tell a client whether its window is minimised, so Cheatbox tracks the state: shown on `Activate`, hidden when it minimises the window or on `Hidden`.
+Wayland does not tell a client whether its window is minimised, so Cheatbox tracks the state: shown on `Activate`, hidden when it minimises the window.
 
 *Requests from the command line*:
 A Wayland client cannot restore or activate its own window, and a KWin script cannot receive D-Bus calls.
-For `cheatbox show` and `cheatbox toggle`, Cheatbox therefore triggers the script's shortcut action through KDE's global shortcut service (`org.kde.kglobalaccel`, object `/component/kwin`, method `invokeShortcut`), as if the shortcut had been pressed.
-`show` does this only if the popup is not already shown and focused; `toggle` hides the popup itself if it is shown and focused.
+For `cheatbox show`, Cheatbox therefore triggers the script's existing shortcut action through KDE's global shortcut service (`org.kde.kglobalaccel`, object `/component/kwin`, method `invokeShortcut`), as if the shortcut had been pressed. No second KDE shortcut is registered.
+The script decides whether activation is needed using KWin's active window, not winit's potentially delayed focus report; an already active popup receives no `Activate` and is not reloaded.
 The context is then the window that was active when the command ran, for example the terminal.
 
 *Edit window*:
@@ -388,15 +391,38 @@ Cheatbox -> KWin : load and start script (D-Bus)
 Script -> KWin : registerShortcut(Meta+Y)
 User -> KWin : Meta+Y
 KWin -> Script : shortcut callback
-Script -> KWin : read activeWindow.resourceClass
-Script -> KWin : restore, centre on cursor,\nactivate Cheatbox window
-Script -> Cheatbox : Activate(resourceClass, reuseFocus) (D-Bus)
+Script -> Cheatbox : PrepareShow() (D-Bus)
+Cheatbox --> Script : (epoch, hidden)
+Script -> Cheatbox : PrepareShow() (D-Bus)
+Cheatbox --> Script : (same epoch, current hidden state)
+note over Script : reject superseded callbacks or an epoch change
+alt hidden, inactive or minimised
+    Script -> KWin : capture activeWindow.resourceClass\n(or empty if the popup is active)
+    Script -> KWin : restore, centre on cursor,\nactivate Cheatbox window
+    Script -> Cheatbox : PopupFocus(true, serial, epoch) (D-Bus)
+    Script -> Cheatbox : Activate(resourceClass, serial, epoch) (D-Bus)
+else already active and visible
+    Script -> Cheatbox : PopupFocus(true, serial, epoch) (D-Bus)
+end
 User -> Cheatbox : search, Enter
 Cheatbox -> KWin : minimise own window
-== cheatbox toggle ==
-User -> Cheatbox : second process: Toggle() (D-Bus)
+== cheatbox show ==
+User -> Cheatbox : second process: Show() (D-Bus)
 Cheatbox -> KWin : kglobalaccel invokeShortcut\n("Cheatbox Show Popup")
 KWin -> Script : shortcut callback
+Script -> Cheatbox : PrepareShow() (D-Bus)
+Cheatbox --> Script : (epoch, hidden)
+Script -> Cheatbox : PrepareShow() (D-Bus)
+Cheatbox --> Script : (same epoch, current hidden state)
+alt hidden, inactive or minimised
+    Script -> KWin : capture activeWindow.resourceClass\n(or empty if the popup is active)
+    Script -> KWin : restore, centre on cursor,\nactivate Cheatbox window
+    Script -> Cheatbox : PopupFocus(true, serial, epoch) (D-Bus)
+    Script -> Cheatbox : Activate(resourceClass, serial, epoch) (D-Bus)
+else already active and visible
+    Script -> Cheatbox : PopupFocus(true, serial, epoch) (D-Bus)
+end
+note over Script : active popup is never hidden or reloaded
 @enduml
 ----
 
@@ -692,10 +718,14 @@ The following points showed up in the KDE spike and are to be resolved on a Linu
 
 The following points of the KDE integration are implemented but not yet verified on KDE Plasma 6:
 
-* Triggering the script's shortcut action with `invokeShortcut` for `cheatbox show` and `cheatbox toggle`.
+* Triggering the script's shortcut action with `invokeShortcut` for `cheatbox show`.
 * Minimising the popup in `windowAdded` without it flashing up at start-up.
 * Whether KWin activates a newly created edit window, and where the focus goes when the popup is minimised while the edit window is open.
 * With KDE on X11, the popup is mapped only when it is shown for the first time (`set_visible`); whether the script then shows it as on Wayland is untested.
+
+Accepted KDE residual risk: a temporary regression test reproduced an event ordering in which KWin reports the popup active after a repeated Meta+Y, but a delayed winit `Focused(false)` arrives afterwards. The popup then remains visible while its repaint gate stays closed, so its contents may stop updating until another focus event. This was not observed in the manual KDE tests. Reopening the gate solely from the earlier KWin report could instead present a genuinely minimised Wayland surface before a later focus-loss report arrives. No speculative fix is included; investigate if this symptom occurs in practice.
+
+The show-only `Win+Y` behaviour and removal of `cheatbox toggle` have not yet been manually verified on Windows. The Windows target is not installed in the Linux build environment, so the Windows-specific code has not passed a target build or target Clippy check here. This is an accepted residual risk for this development; the Windows test will follow after the development is completed.
 
 == Migration from the Go/Wails format
 

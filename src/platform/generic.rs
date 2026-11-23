@@ -61,18 +61,9 @@ impl PopupControl {
         window.focus_window();
         (self.notify)(PlatformEvent::Activated {
             context: None,
-            reuse_focus: false,
+            serial: None,
+            epoch: 0,
         });
-    }
-
-    /// Hides the popup if it is visible and focused, otherwise shows it.
-    pub fn toggle(&self, window: &Window) {
-        if self.is_visible(window) && self.is_foreground(window) {
-            self.hide(window);
-            (self.notify)(PlatformEvent::Hidden);
-        } else {
-            self.show(window);
-        }
     }
 
     pub fn hide(&self, window: &Window) {

@@ -30,38 +30,36 @@ const ACCEL_INTERFACE: &str = "org.kde.kglobalaccel.Component";
 /// The service object; its state is in [`SHARED`].
 struct Service;
 
-// zbus otherwise spawns handlers that may run out of order. A rapid hide/show
-// must process Hidden before Activate; awaiting the UI ack yields the runtime.
 #[zbus::interface(name = "io.github.cheatbox.Cheatbox", spawn = false)]
 impl Service {
+    async fn prepare_show(&self) -> zbus::fdo::Result<(i32, bool)> {
+        prepare_show_with(|reply| SHARED.notify(PlatformEvent::PrepareShow { reply })).await
+    }
+
     /// The KWin script shows the popup; `resource_class` is that of the window
-    /// that was active before, empty if there was none. `reuse_focus` means it
-    /// cancelled a pending hide before the popup was minimised.
-    fn activate(&self, resource_class: String, reuse_focus: bool) {
+    /// that was active before, empty if there was none.
+    fn activate(&self, resource_class: String, serial: i32, epoch: i32) {
         let context = Some(resource_class).filter(|class| !class.is_empty());
         SHARED.notify(PlatformEvent::Activated {
             context,
-            reuse_focus,
+            serial: Some(serial),
+            epoch,
         });
     }
 
-    /// Reply only after the UI event loop has processed the hide. Awaiting
-    /// yields the D-Bus runtime; later calls are handled in order after the ack.
-    async fn hidden(&self) {
-        wait_for_ui_hide(|acknowledged| {
-            SHARED.notify(PlatformEvent::HideRequested { acknowledged })
-        })
-        .await;
+    /// KWin's active-window state, including an active shortcut with no
+    /// activation. Serial numbers discard late notifications from other calls.
+    fn popup_focus(&self, active: bool, serial: i32, epoch: i32) {
+        SHARED.notify(PlatformEvent::PopupFocus {
+            active,
+            serial,
+            epoch,
+        });
     }
 
     /// `cheatbox show` of another instance.
     fn show(&self) {
         SHARED.request(Request::Show);
-    }
-
-    /// `cheatbox toggle` of another instance.
-    fn toggle(&self) {
-        SHARED.request(Request::Toggle);
     }
 
     /// `cheatbox quit` of another instance.
@@ -70,19 +68,21 @@ impl Service {
     }
 }
 
-/// Keep the D-Bus reply pending until the UI thread has handled the hide. The
-/// sender crosses the event loop; only that thread may complete it.
-async fn wait_for_ui_hide(notify: impl FnOnce(oneshot::Sender<()>)) {
-    let (acknowledged, finished) = oneshot::channel();
-    notify(acknowledged);
-    let _ = finished.await;
+async fn prepare_show_with(
+    enqueue: impl FnOnce(oneshot::Sender<(i32, bool)>),
+) -> zbus::fdo::Result<(i32, bool)> {
+    let (reply, result) = oneshot::channel();
+    enqueue(reply);
+    result
+        .await
+        .map_err(|_| zbus::fdo::Error::Failed("UI event loop unavailable".into()))
 }
 
 /// Name of the D-Bus method for a request.
 fn method(request: Request) -> &'static str {
     match request {
         Request::Show => "Show",
-        Request::Toggle => "Toggle",
+
         Request::Quit => "Quit",
     }
 }
@@ -194,27 +194,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requests_map_to_interface_methods() {
-        assert_eq!(method(Request::Show), "Show");
-        assert_eq!(method(Request::Toggle), "Toggle");
-        assert_eq!(method(Request::Quit), "Quit");
+    fn prepare_show_interface_returns_epoch_and_hidden_tuple() {
+        fn assert_signature(_: impl std::future::Future<Output = zbus::fdo::Result<(i32, bool)>>) {}
+        assert_signature(Service.prepare_show());
     }
 
     #[test]
-    fn hide_reply_waits_for_the_ui_acknowledgement() {
-        let (notify, event) = mpsc::channel();
-        let (complete, replied) = mpsc::channel();
-        let service = thread::spawn(move || {
-            zbus::block_on(wait_for_ui_hide(|acknowledged| {
-                notify.send(acknowledged).unwrap();
-            }));
-            complete.send(()).unwrap();
+    fn prepare_show_enqueues_ui_ack_before_waiting_and_returns_epoch_snapshot() {
+        let (event_sender, event_receiver) = std::sync::mpsc::channel();
+        let pending = std::thread::spawn(move || {
+            zbus::block_on(prepare_show_with(|reply| {
+                event_sender.send(reply).unwrap();
+            }))
         });
 
-        let acknowledged = event.recv().unwrap();
-        assert!(replied.try_recv().is_err());
-        acknowledged.send(()).unwrap();
-        replied.recv().unwrap();
-        service.join().unwrap();
+        let ui_ack = event_receiver
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("PrepareShow should enqueue its UI acknowledgement");
+        assert!(
+            !pending.is_finished(),
+            "D-Bus must await the UI acknowledgement"
+        );
+        ui_ack.send((23, true)).unwrap();
+        assert_eq!(pending.join().unwrap().unwrap(), (23, true));
+    }
+
+    #[test]
+    fn requests_map_to_interface_methods() {
+        assert_eq!(method(Request::Show), "Show");
+
+        assert_eq!(method(Request::Quit), "Quit");
     }
 }

@@ -1,9 +1,9 @@
 // Cheatbox KWin script (Plasma 6), loaded by Cheatbox at start-up over D-Bus.
 // The placeholders in capitals are replaced with string literals by Cheatbox.
 //
-// The shortcut shows the popup, or hides it while it is active. Cheatbox itself
+// The shortcut shows the popup (and never hides an active popup). Cheatbox itself
 // triggers the shortcut action over D-Bus (kglobalaccel invokeShortcut) for
-// `cheatbox show` and `cheatbox toggle`, since a Wayland client cannot restore
+// `cheatbox show`, since a Wayland client cannot restore
 // or activate its own window.
 
 const SERVICE = __SERVICE__;
@@ -16,10 +16,9 @@ const SHORTCUT_KEYS = __SHORTCUT_KEYS__;
 
 // Set when the popup is to be shown before its window exists.
 let showPending = false;
-// A pending hide counts as hidden even before KWin has minimised the window.
-let hidePending = false;
-// Invalidates an older hide acknowledgement if the popup is shown again.
-let visibilityGeneration = 0;
+// Delayed D-Bus messages must not revert a newer KWin focus decision.
+let focusSerial = 0;
+let currentEpoch = 0;
 
 function log(message) {
     print("cheatbox: " + message);
@@ -66,53 +65,69 @@ function placeUnderCursor(window) {
     window.frameGeometry = { x: x, y: y, width: geometry.width, height: geometry.height };
 }
 
+function reportFocus(active, epoch) {
+    const serial = ++focusSerial;
+    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "PopupFocus", active, serial, epoch);
+    return serial;
+}
+
 // Captures the previously active window, then restores, places and activates
 // the popup before notifying Cheatbox. It must not redraw while minimised.
-function show(popup) {
-    // Only a cancelled hide can keep keyboard focus without another focus event.
-    const reuseFocus = hidePending;
-    visibilityGeneration++;
-    hidePending = false;
+function show(popup, epoch) {
     const active = workspace.activeWindow;
     const resourceClass = active && active !== popup ? String(active.resourceClass) : "";
     popup.minimized = false;
     prepare(popup);
     placeUnderCursor(popup);
     workspace.activeWindow = popup;
-    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Activate", resourceClass, reuseFocus);
+    const serial = reportFocus(true, epoch);
+    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Activate", resourceClass, serial, epoch);
 }
 
-function hide(popup) {
-    const generation = ++visibilityGeneration;
-    hidePending = true;
-    // Cheatbox replies only after its UI thread has handled the hide and any
-    // in-flight paint has finished. KWin calls back on a successful reply.
-    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Hidden", function () {
-        if (generation === visibilityGeneration) {
-            hidePending = false;
-            popup.minimized = true;
+// Only the newest shortcut may complete a pending prepare, and a snapshot must
+// be confirmed by a second UI-loop round trip before acting on it.
+let prepareSerial = 0;
+
+function prepareShow(popup, request, expectedEpoch = null) {
+    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "PrepareShow", function (epoch, hidden) {
+        try {
+            if (request !== prepareSerial || !Number.isInteger(epoch)) {
+                return;
+            }
+            if (expectedEpoch === null) {
+                if (epoch < currentEpoch) {
+                    return;
+                }
+                prepareShow(popup, request, epoch);
+                return;
+            }
+            // A hide between the two UI snapshots invalidates this shortcut.
+            if (epoch !== expectedEpoch || epoch < currentEpoch) {
+                return;
+            }
+            currentEpoch = Math.max(currentEpoch, epoch);
+            if (hidden || workspace.activeWindow !== popup || popup.minimized) {
+                show(popup, epoch);
+            } else {
+                // Active shortcut: cancel stale focus-loss only; preserve search/context.
+                reportFocus(true, epoch);
+            }
+        } catch (error) {
+            log("show callback failed: " + error);
         }
     });
 }
 
-function toggle() {
+function showShortcut() {
     try {
         const popup = findPopup();
         if (!popup) {
             showPending = true;
             return;
         }
-        if (hidePending) {
-            // Also recovers on the next shortcut if the D-Bus hide call failed
-            // (KWin does not call the callback for a D-Bus error).
-            show(popup);
-        } else if (workspace.activeWindow === popup) {
-            hide(popup);
-        } else {
-            show(popup);
-        }
+        prepareShow(popup, ++prepareSerial);
     } catch (error) {
-        log("toggle failed: " + error);
+        log("show failed: " + error);
     }
 }
 
@@ -126,7 +141,7 @@ function windowAdded(window) {
         prepare(window);
         if (showPending) {
             showPending = false;
-            show(window);
+            show(window, currentEpoch);
         } else {
             window.minimized = true;
         }
@@ -136,8 +151,11 @@ function windowAdded(window) {
 }
 
 workspace.windowAdded.connect(windowAdded);
+workspace.windowActivated.connect(function (window) {
+    reportFocus(isPopup(window) && !window.minimized, currentEpoch);
+});
 const existing = findPopup();
 if (existing) {
     prepare(existing);
 }
-registerShortcut(SHORTCUT_NAME, SHORTCUT_TEXT, SHORTCUT_KEYS, toggle);
+registerShortcut(SHORTCUT_NAME, SHORTCUT_TEXT, SHORTCUT_KEYS, showShortcut);

@@ -1,4 +1,4 @@
-//! Command line: `cheatbox [show|toggle|quit]`.
+//! Command line: `cheatbox [show|quit]`.
 
 use crate::platform::Request;
 
@@ -10,7 +10,6 @@ if Cheatbox is already running, shows the popup instead.
 
 Commands:
   show    Show the popup, starting Cheatbox if it is not running
-  toggle  Show or hide the popup, starting Cheatbox if it is not running
   quit    Ask the running instance to exit
 
 Options:
@@ -50,7 +49,7 @@ mod tests {
     fn parses_commands() {
         assert_eq!(parse_args(&[]), Ok(Cli::Run(None)));
         assert_eq!(parse_args(&["show"]), Ok(Cli::Run(Some(Request::Show))));
-        assert_eq!(parse_args(&["toggle"]), Ok(Cli::Run(Some(Request::Toggle))));
+
         assert_eq!(parse_args(&["quit"]), Ok(Cli::Run(Some(Request::Quit))));
         assert_eq!(parse_args(&["--help"]), Ok(Cli::Help));
         assert_eq!(parse_args(&["-h"]), Ok(Cli::Help));
@@ -58,6 +57,11 @@ mod tests {
 
     #[test]
     fn rejects_unknown_and_extra_arguments() {
+        assert_eq!(
+            parse_args(&["toggle"]),
+            Err("unknown command \"toggle\"".to_string())
+        );
+        assert!(!USAGE.contains("toggle"));
         assert!(parse_args(&["start"]).is_err());
         assert!(parse_args(&["show", "toggle"]).is_err());
         assert!(parse_args(&["--version"]).is_err());
