@@ -1,7 +1,7 @@
-# Cheatbox – agent instructions
+# Cheatbox
 
 Cheatbox is a launcher popup for keyboard shortcuts and shell commands (Rust, egui).
-[docs/Technical_Specification.adoc](../docs/Technical_Specification.adoc) is authoritative for behaviour, data format and design decisions.
+[docs/Technical_Specification.adoc](docs/Technical_Specification.adoc) is authoritative for behaviour, data format and design decisions.
 Read it before changing behaviour, and update it in the same change when behaviour changes.
 
 ## Architecture
@@ -35,7 +35,7 @@ Read it before changing behaviour, and update it in the same change when behavio
 ## Conventions
 
 - English with British spelling in code, comments, docs and messages.
-- The look of the user interface follows [docs/ui-styleguide.md](../docs/ui-styleguide.md): no literal spacing, sizes, radii, font sizes or colours in UI code.
+- Read [docs/ui-styleguide.md](docs/ui-styleguide.md) before changing UI code; the look of the user interface follows it: no literal spacing, sizes, radii, font sizes or colours in UI code.
 - Unit tests in a `#[cfg(test)] mod tests` next to the code; `tempfile` for file tests.
 - `./check.sh` must pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
   Clippy with `-D warnings` must also pass for `--target x86_64-pc-windows-gnu`, because most of `platform::windows` is not compiled on Linux.
