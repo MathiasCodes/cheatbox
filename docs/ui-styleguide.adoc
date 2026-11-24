@@ -10,8 +10,7 @@ Cheatbox is the reference implementation; the rules are written so that they app
 
 The style guide does not prescribe the language of the user interface; examples are in English.
 
-This version covers design tokens, the theme, widgets, window types, interaction, feedback, language and formats, and platform integration.
-Code patterns are to be added.
+The style guide covers design tokens, the theme, widgets, window types, interaction, feedback, language and formats, and platform integration.
 
 == Principles
 
