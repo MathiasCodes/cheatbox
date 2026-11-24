@@ -7,20 +7,15 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 /// It must be exactly one combination of modifiers (not `AltGr`) and a letter,
 /// digit, `F1` to `F24`, `Space`, an arrow or another named key, or punctuation.
 /// Punctuation other than `+`, `,`, `-` and `.` refers to the key positions of the
-/// US layout.
+/// US layout. The error is the cause, for a message that names the setting.
 pub fn parse_hotkey(setting: &str) -> Result<HotKey, String> {
-    let error = |reason: String| format!("hotkey \"{setting}\": {reason}");
-    let spec = KeySpec::parse(setting).map_err(|err| error(err.to_string()))?;
+    let spec = KeySpec::parse(setting).map_err(|err| err.to_string())?;
     let combination = match spec.alternatives.as_slice() {
         [sequence] => match sequence.as_slice() {
             [combination] => combination,
-            _ => return Err(error("must be a single combination, not a sequence".into())),
+            _ => return Err("a sequence is not supported, only a single combination".into()),
         },
-        _ => {
-            return Err(error(
-                "must be a single combination, not alternatives".into(),
-            ));
-        }
+        _ => return Err("alternatives are not supported, only a single combination".into()),
     };
 
     let mut modifiers = Modifiers::empty();
@@ -30,15 +25,11 @@ pub fn parse_hotkey(setting: &str) -> Result<HotKey, String> {
             Modifier::Alt => Modifiers::ALT,
             Modifier::Shift => Modifiers::SHIFT,
             Modifier::Super => Modifiers::META,
-            Modifier::AltGr => return Err(error("AltGr is not supported".into())),
+            Modifier::AltGr => return Err("AltGr is not supported".into()),
         };
     }
-    let code = key_code(&combination.key).ok_or_else(|| {
-        error(format!(
-            "unsupported key \"{}\"",
-            combination.key_label(Os::Windows)
-        ))
-    })?;
+    let code = key_code(&combination.key)
+        .ok_or_else(|| format!("unsupported key \"{}\"", combination.key_label(Os::Windows)))?;
     Ok(HotKey::new(
         (!modifiers.is_empty()).then_some(modifiers),
         code,

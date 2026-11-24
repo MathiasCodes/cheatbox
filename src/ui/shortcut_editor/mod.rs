@@ -21,6 +21,27 @@ const TEXT_ID: &str = "shortcut_editor_text";
 const RECORDING_STROKE_WIDTH: f32 = 1.5;
 /// Diameter of the recording indicator.
 const RECORDING_DOT_SIZE: f32 = theme::M;
+const REQUIRED: &str = "Required";
+const RECORD_KEYS: &str = "Record keys";
+const RECORD_KEYS_HINT: &str = "Record the keys by pressing them";
+const ADD_ALTERNATIVE: &str = "Add alternative";
+const ADD_ALTERNATIVE_HINT: &str = "The next combination is added as an alternative (/)";
+const CLEAR: &str = "Clear";
+const EDIT_AS_TEXT: &str = "Edit as text";
+const EDIT_AS_TEXT_HINT: &str =
+    "For combinations the operating system does not pass on, for example Win + Ctrl + →";
+const PRESS_KEYS: &str = "Press keys";
+const CLICK_TO_RECORD: &str = "Click to record keys";
+const RECORDING: &str = "Recording";
+const PAUSED_HINT: &str = "Paused – press Enter or Space, or click, to record again.";
+const ALTERNATIVE_HINT: &str = "The next combination is added as an alternative.";
+const SEQUENCE_HINT: &str =
+    "Combinations within 2 s form a sequence; recording pauses 2 s after the last one.";
+const TEXT_HINT: &str = "Ctrl + K, Ctrl + C / F1";
+
+fn invalid_keys(error: impl std::fmt::Display) -> String {
+    format!("Invalid keys: {error}")
+}
 
 /// State of the shortcut editor.
 pub struct ShortcutEditor {
@@ -109,10 +130,10 @@ impl ShortcutEditor {
     /// The keys in canonical notation, or an error message for the field.
     pub fn keys(&self) -> Result<String, String> {
         if self.snapshot().is_empty() {
-            return Err("Required".to_string());
+            return Err(REQUIRED.to_string());
         }
         if self.text_mode {
-            normalise_keys(&self.text).map_err(|error| format!("Invalid keys: {error}"))
+            normalise_keys(&self.text).map_err(invalid_keys)
         } else {
             Ok(self.snapshot())
         }
@@ -145,31 +166,28 @@ impl ShortcutEditor {
         ui.horizontal(|ui| {
             if self.text_mode {
                 if ui
-                    .button("Record keys")
-                    .on_hover_text("Record the keys by pressing them")
+                    .button(RECORD_KEYS)
+                    .on_hover_text(RECORD_KEYS_HINT)
                     .clicked()
                 {
                     self.leave_text_mode();
                 }
             } else {
                 if ui
-                    .button("Add alternative")
-                    .on_hover_text("The next combination is added as an alternative (/)")
+                    .button(ADD_ALTERNATIVE)
+                    .on_hover_text(ADD_ALTERNATIVE_HINT)
                     .clicked()
                 {
                     self.recorder.arm_alternative();
                     self.request_focus = true;
                 }
-                if ui.button("Clear").clicked() {
+                if ui.button(CLEAR).clicked() {
                     self.recorder.clear();
                     self.request_focus = true;
                 }
                 if ui
-                    .button("Edit as text")
-                    .on_hover_text(
-                        "For combinations the operating system does not pass on, \
-                         for example Win + Ctrl + →",
-                    )
+                    .button(EDIT_AS_TEXT)
+                    .on_hover_text(EDIT_AS_TEXT_HINT)
                     .clicked()
                 {
                     self.enter_text_mode();
@@ -204,16 +222,16 @@ impl ShortcutEditor {
                         Some(spec) => key_spec_caps(ui, spec, os),
                         None => {
                             let hint = if recording {
-                                "Press keys"
+                                PRESS_KEYS
                             } else {
-                                "Click to record keys"
+                                CLICK_TO_RECORD
                             };
                             ui.label(RichText::new(hint).weak());
                         }
                     }
                     if recording {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new("Recording").small().color(palette.danger));
+                            ui.label(RichText::new(RECORDING).small().color(palette.danger));
                             ui.add_space(theme::S);
                             let size = vec2(RECORDING_DOT_SIZE, RECORDING_DOT_SIZE);
                             let (dot, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -249,15 +267,13 @@ impl ShortcutEditor {
         }
 
         let hint = if paused {
-            Some("Paused – press Enter or Space, or click, to record again.")
+            Some(PAUSED_HINT)
         } else if !recording {
             None
         } else if self.recorder.is_alternative_armed() {
-            Some("The next combination is added as an alternative.")
+            Some(ALTERNATIVE_HINT)
         } else {
-            Some(
-                "Combinations within 2 s form a sequence; recording pauses 2 s after the last one.",
-            )
+            Some(SEQUENCE_HINT)
         };
         if let Some(hint) = hint {
             ui.label(RichText::new(hint).small().weak());
@@ -270,7 +286,7 @@ impl ShortcutEditor {
             TextEdit::singleline(&mut self.text)
                 .id(Id::unique(TEXT_ID))
                 .font(TextStyle::Monospace)
-                .hint_text("Ctrl + K, Ctrl + C / F1")
+                .hint_text(TEXT_HINT)
                 .desired_width(f32::INFINITY),
         );
         if std::mem::take(&mut self.request_focus) {
@@ -292,9 +308,7 @@ impl ShortcutEditor {
         self.text_error = if self.text.trim().is_empty() {
             None
         } else {
-            KeySpec::parse(&self.text)
-                .err()
-                .map(|error| format!("Invalid keys: {error}"))
+            KeySpec::parse(&self.text).err().map(invalid_keys)
         };
     }
 
@@ -314,7 +328,7 @@ impl ShortcutEditor {
             match KeySpec::parse(&self.text) {
                 Ok(spec) => Some(spec),
                 Err(error) => {
-                    self.text_error = Some(format!("Invalid keys: {error}"));
+                    self.text_error = Some(invalid_keys(error));
                     return;
                 }
             }

@@ -38,7 +38,7 @@ pub fn run(config: &Config, config_error: Option<LoadError>, show: bool) -> Resu
         let _ = proxy.send_event(UserEvent::Request(request));
     });
     if let Err(error) = server {
-        popup.add_platform_error(error);
+        popup.add_request_error(&error);
     }
 
     let settings = Settings {

@@ -127,8 +127,8 @@ pub struct PopupControl {
 
 impl PopupControl {
     /// Takes control of the popup `window` and registers `hotkey` (the setting, for
-    /// example `Super+Y`). Hotkey problems are returned as messages for the error
-    /// area; the popup then works without the hotkey.
+    /// example `Super+Y`). Why the hotkey could not be registered is returned for
+    /// the error area; the popup then works without the hotkey.
     pub fn new(
         window: &Window,
         hotkey: &str,
@@ -189,10 +189,10 @@ impl PopupControl {
 fn register_hotkey(setting: &str, shared: &Arc<Shared>) -> Result<GlobalHotKeyManager, String> {
     let hotkey = hotkey::parse_hotkey(setting)?;
     let manager = GlobalHotKeyManager::new()
-        .map_err(|error| format!("cannot set up the global hotkey: {error}"))?;
+        .map_err(|error| format!("cannot set up global hotkeys: {error}"))?;
     manager
         .register(hotkey)
-        .map_err(|error| format!("cannot register hotkey \"{setting}\": {error}"))?;
+        .map_err(|error| error.to_string())?;
     let id = hotkey.id();
     let shared = Arc::clone(shared);
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {

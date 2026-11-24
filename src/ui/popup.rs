@@ -1,9 +1,9 @@
 //! The launcher popup: context chip, search field, entry list and error area.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cheatbox::core::{
-    Config, EntryKind, Environment, KeySpec, LoadError, Os, Query, Searcher, load_dir,
+    Config, DataDirError, EntryKind, Environment, KeySpec, LoadError, Os, Query, Searcher, load_dir,
 };
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -15,13 +15,20 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes, WindowLevel};
 
 use super::display::{
-    EntryList, EntryRef, KeyToken, Segment, copy_text, entry_location, entry_name, error_line,
-    group_entries, key_tokens, move_selection, search_entries, split_placeholders,
+    EntryList, EntryRef, KeyToken, Segment, copy_text, entry_location, entry_name, group_entries,
+    key_tokens, load_cause, move_selection, search_entries, sentence, short_path,
+    split_placeholders,
 };
 use super::edit_window::EditRequest;
 use super::{theme, widgets};
 
 const TITLE: &str = "Cheatbox";
+const SEARCH_HINT: &str = "Search";
+const NO_ENTRIES: &str = "No entries. Press Ctrl+N to add one.";
+const NOTHING_SELECTED: &str = "No entry is selected.";
+const COPY_FAILED: &str = "The entry could not be copied";
+const EDIT_WINDOW_FAILED: &str = "The edit window could not be opened";
+const REQUESTS_FAILED: &str = "Cheatbox cannot receive requests, for example from the command line";
 /// Logical size of the popup.
 const SIZE: LogicalSize<f64> = LogicalSize::new(720.0, 480.0);
 /// Width of the name column.
@@ -32,6 +39,46 @@ const LOCATION_WIDTH: f32 = 150.0;
 const PAGE_ROWS: isize = 10;
 /// Maximum height of the error area.
 const ERROR_AREA_HEIGHT: f32 = 72.0;
+
+fn no_matches(search: &str) -> String {
+    format!("No matches for ‘{}’.", search.trim())
+}
+
+fn config_message(error: &LoadError) -> String {
+    format!(
+        "The configuration file {} could not be loaded: {} The default settings are used.",
+        error.path.display(),
+        sentence(&load_cause(error))
+    )
+}
+
+fn data_file_message(error: &LoadError, data_dir: &Path) -> String {
+    format!(
+        "The file {} could not be loaded: {}",
+        short_path(&error.path, data_dir),
+        sentence(&load_cause(error))
+    )
+}
+
+fn data_dir_message(error: &DataDirError) -> String {
+    format!(
+        "The data directory {} could not be read: {} Check data_dir in the configuration file.",
+        error.path.display(),
+        sentence(&error.source.to_string())
+    )
+}
+
+fn hotkey_message(hotkey: &str, cause: &str) -> String {
+    format!(
+        "The hotkey ‘{hotkey}’ could not be registered: {} Check hotkey in the configuration file.",
+        sentence(cause)
+    )
+}
+
+/// `what` failed for `cause`, as a sentence.
+fn failure_message(what: &str, cause: &str) -> String {
+    sentence(&format!("{what}: {cause}"))
+}
 
 /// What the application should do after a frame of the popup.
 pub enum PopupAction {
@@ -93,17 +140,26 @@ impl Popup {
             use_selected: false,
             clipboard: None,
         };
-        popup.fixed_errors = config_error
-            .iter()
-            .map(|error| error_line(error, &popup.data_dir))
-            .collect();
+        popup.fixed_errors = config_error.iter().map(config_message).collect();
         popup.load();
         popup
     }
 
-    /// Adds an error of the platform integration to the error area.
-    pub fn add_platform_error(&mut self, error: String) {
-        self.fixed_errors.push(error);
+    /// Adds to the error area that `hotkey` could not be registered.
+    pub fn add_hotkey_error(&mut self, hotkey: &str, cause: &str) {
+        self.fixed_errors.push(hotkey_message(hotkey, cause));
+    }
+
+    /// Adds to the error area that requests from other processes cannot be received.
+    pub fn add_request_error(&mut self, cause: &str) {
+        self.fixed_errors
+            .push(failure_message(REQUESTS_FAILED, cause));
+    }
+
+    /// Adds to the error area that the edit window could not be opened.
+    pub fn add_edit_window_error(&mut self, cause: &str) {
+        self.fixed_errors
+            .push(failure_message(EDIT_WINDOW_FAILED, cause));
     }
 
     /// Prepares the popup after it was shown: reloads the data files, clears the
@@ -145,17 +201,12 @@ impl Popup {
                 self.load_errors = result
                     .errors
                     .iter()
-                    .map(|error| error_line(error, &self.data_dir))
+                    .map(|error| data_file_message(error, &self.data_dir))
                     .collect();
             }
-            Err(err) => {
+            Err(error) => {
                 self.environments.clear();
-                let error = LoadError {
-                    path: err.path,
-                    line: None,
-                    message: format!("cannot read data directory: {}", err.source),
-                };
-                self.load_errors = vec![error_line(&error, &self.data_dir)];
+                self.load_errors = vec![data_dir_message(&error)];
             }
         }
         self.context = None;
@@ -223,19 +274,17 @@ impl Popup {
     /// Copies the selected entry to the clipboard.
     fn copy_selected(&mut self) -> Result<(), String> {
         let Some(&entry) = self.shown.get(self.selected) else {
-            return Err("nothing selected".to_string());
+            return Err(NOTHING_SELECTED.to_string());
         };
         let text = copy_text(&self.environments, entry, self.os);
+        let failed = |error: arboard::Error| failure_message(COPY_FAILED, &error.to_string());
         let clipboard = match &mut self.clipboard {
             Some(clipboard) => clipboard,
-            None => self.clipboard.insert(
-                arboard::Clipboard::new()
-                    .map_err(|error| format!("cannot open the clipboard: {error}"))?,
-            ),
+            None => self
+                .clipboard
+                .insert(arboard::Clipboard::new().map_err(failed)?),
         };
-        clipboard
-            .set_text(text)
-            .map_err(|error| format!("cannot copy to the clipboard: {error}"))
+        clipboard.set_text(text).map_err(failed)
     }
 
     /// Window attributes: borderless, fixed size, above other windows, not in the
@@ -296,7 +345,7 @@ impl Popup {
         if edit {
             match self.edit_request() {
                 Some(request) => return PopupAction::Edit(Box::new(request)),
-                None => self.action_error = Some("nothing selected".to_string()),
+                None => self.action_error = Some(NOTHING_SELECTED.to_string()),
             }
         }
         if enter {
@@ -327,7 +376,7 @@ impl Popup {
                     }
                     let response = ui.add(
                         TextEdit::singleline(&mut self.search)
-                            .hint_text("Search")
+                            .hint_text(SEARCH_HINT)
                             .desired_width(f32::INFINITY),
                     );
                     if response.changed() {
@@ -356,9 +405,8 @@ impl Popup {
                         .max_height(ERROR_AREA_HEIGHT)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            let color = ui.visuals().error_fg_color;
-                            for line in errors {
-                                ui.label(RichText::new(line).small().color(color));
+                            for message in errors {
+                                widgets::error_message(ui, message);
                             }
                         });
                 });
@@ -367,6 +415,15 @@ impl Popup {
         egui::CentralPanel::default_margins()
             .frame(panel_frame)
             .show(ui, |ui| {
+                if self.shown.is_empty() {
+                    let text = if self.query.is_empty() {
+                        NO_ENTRIES.to_string()
+                    } else {
+                        no_matches(&self.search)
+                    };
+                    widgets::empty_state(ui, &text);
+                    return;
+                }
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -396,10 +453,6 @@ impl Popup {
 
     /// The entries without search term, under muted group headings.
     fn grouped_list(&mut self, ui: &mut Ui) {
-        if self.shown.is_empty() {
-            ui.label(RichText::new("No entries").weak());
-            return;
-        }
         ui.spacing_mut().item_spacing.y = theme::XS;
         for group_index in 0..self.list.groups.len() {
             let group = &self.list.groups[group_index];
@@ -421,10 +474,6 @@ impl Popup {
 
     /// The ranked search results, each with its environment and category.
     fn result_list(&mut self, ui: &mut Ui) {
-        if self.shown.is_empty() {
-            ui.label(RichText::new("No matches").weak());
-            return;
-        }
         ui.spacing_mut().item_spacing.y = theme::XS;
         for index in 0..self.shown.len() {
             self.row(ui, index, true);
@@ -581,6 +630,42 @@ mod tests {
             PhysicalSize::new(720, 480),
         );
         assert_eq!(position, PhysicalPosition::new(1920 + 600, 300));
+    }
+
+    #[test]
+    fn data_file_message_is_a_sentence_with_the_short_path() {
+        let data_dir = PathBuf::from("/data");
+        let error = LoadError {
+            path: data_dir.join("firefox.toml"),
+            line: Some(3),
+            message: "invalid key".to_string(),
+        };
+        assert_eq!(
+            data_file_message(&error, &data_dir),
+            "The file firefox.toml could not be loaded: line 3: invalid key."
+        );
+    }
+
+    #[test]
+    fn config_message_says_that_defaults_are_used() {
+        let error = LoadError {
+            path: PathBuf::from("config.toml"),
+            line: None,
+            message: "data_dir must not be empty".to_string(),
+        };
+        assert_eq!(
+            config_message(&error),
+            "The configuration file config.toml could not be loaded: \
+             data_dir must not be empty. The default settings are used."
+        );
+    }
+
+    #[test]
+    fn failure_message_ends_with_one_full_stop() {
+        assert_eq!(
+            failure_message(COPY_FAILED, "Access is denied."),
+            "The entry could not be copied: Access is denied."
+        );
     }
 
     #[test]

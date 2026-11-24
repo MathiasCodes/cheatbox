@@ -1,16 +1,17 @@
 //! The edit window: creates, edits, duplicates and deletes one entry.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cheatbox::core::{
-    EntryKind, EntryLocation, EntryValues, Environment, Os, Target, delete_entry,
+    EntryKind, EntryLocation, EntryValues, Environment, Os, Target, WriteError, delete_entry,
     file_name_for_environment, save_entry,
 };
-use egui::{Align, Button, Frame, Id, Key, Layout, Modifiers, RichText, ScrollArea, TextEdit, Ui};
+use egui::{Align, Button, Frame, Id, Key, Layout, Modifiers, ScrollArea, TextEdit, Ui};
 use winit::dpi::LogicalSize;
 use winit::event::{KeyEvent, Modifiers as WinitModifiers};
 use winit::window::{Window, WindowAttributes};
 
+use super::display::{sentence, short_path};
 use super::shortcut_editor::ShortcutEditor;
 use super::{theme, widgets};
 
@@ -23,8 +24,64 @@ const TITLE_NEW: &str = "Cheatbox – New entry";
 /// Logical size of the window.
 const SIZE: LogicalSize<f64> = LogicalSize::new(600.0, 700.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 360.0);
-const REQUIRED: &str = "Required";
+const ENVIRONMENT: &str = "Environment";
+const ENVIRONMENT_HINT: &str = "Existing or new environment";
+const TYPE: &str = "Type";
 const TYPE_FIXED: &str = "The type of an existing entry cannot be changed";
+const SHORTCUT: &str = "Shortcut";
+const COMMAND: &str = "Command";
+const NAME: &str = "Name";
+const NAME_HINT: &str = "What the entry does";
+const KEYS: &str = "Keys";
+const COMMAND_HINT: &str = "Placeholders are written as <name>";
+const DESCRIPTION: &str = "Description";
+const CATEGORY: &str = "Category";
+const CATEGORY_HINT: &str = "Existing or new category";
+const OPERATING_SYSTEM: &str = "Operating system";
+const ALL: &str = "All";
+const WINDOWS: &str = "Windows";
+const LINUX: &str = "Linux";
+const KEYWORDS: &str = "Keywords";
+const KEYWORDS_HINT: &str = "Comma-separated";
+const REQUIRED: &str = "Required";
+const DUPLICATE: &str = "Duplicate";
+const DUPLICATE_HINT: &str = "Continue with a new entry with the same values";
+const DUPLICATE_DISABLED: &str = "Only an existing entry can be duplicated";
+const DELETE: &str = "Delete";
+const DELETE_DISABLED: &str = "Only an existing entry can be deleted";
+const CLOSE: &str = "Close";
+const CLOSE_HINT: &str = "Close the window (Esc)";
+const SAVE: &str = "Save";
+const SAVE_HINT: &str = "Save the entry (Ctrl+S)";
+const DELETE_QUESTION: &str = "Delete this entry?";
+const DISCARD: &str = "Discard";
+const DISCARD_QUESTION: &str = "Discard the unsaved changes?";
+const DISCARD_AND_OPEN_QUESTION: &str = "Discard the unsaved changes and open the other entry?";
+const COPY_SUFFIX: &str = "(copy)";
+const SAVE_FAILED: &str = "The entry could not be saved";
+const DELETE_FAILED: &str = "The entry could not be deleted";
+const REOPEN: &str = "Close the window and open the entry again.";
+
+fn new_environment_hint(file_name: &str) -> String {
+    format!("New environment, saved as {file_name}")
+}
+
+/// That `what` failed because of `error`, as sentences, with paths in the data
+/// directory shortened to the file name.
+fn write_error_message(what: &str, error: &WriteError, data_dir: &Path) -> String {
+    let file = |path: &Path| short_path(path, data_dir);
+    match error {
+        WriteError::Invalid(message) => sentence(&format!("{what}: {message}")),
+        WriteError::Io { path, source } => sentence(&format!("{what}: {}: {source}", file(path))),
+        WriteError::Parse { path, message } => {
+            sentence(&format!("{what}: {}: {message}", file(path)))
+        }
+        WriteError::ChangedOnDisk { path } => {
+            format!("{what}: {} changed on disk. {REOPEN}", file(path))
+        }
+        WriteError::Exists { path } => format!("{what}: {} already exists.", file(path)),
+    }
+}
 
 /// What to open in the edit window.
 pub struct EditRequest {
@@ -328,36 +385,32 @@ impl EditWindow {
     /// acting on the entry on the left, those closing the window on the right.
     fn buttons(&mut self, ui: &mut Ui, action: &mut EditAction) {
         if let Some(error) = &self.error {
-            ui.label(RichText::new(error).color(theme::palette(ui).danger));
+            widgets::error_message(ui, error);
         }
         ui.horizontal(|ui| {
             let existing = self.original.is_some();
             if ui
-                .add_enabled(existing, Button::new("Duplicate"))
-                .on_hover_text("Continue with a new entry with the same values")
-                .on_disabled_hover_text("Only an existing entry can be duplicated")
+                .add_enabled(existing, Button::new(DUPLICATE))
+                .on_hover_text(DUPLICATE_HINT)
+                .on_disabled_hover_text(DUPLICATE_DISABLED)
                 .clicked()
             {
                 self.duplicate();
             }
             if ui
-                .add_enabled(existing, widgets::danger_button(ui, "Delete"))
-                .on_disabled_hover_text("Only an existing entry can be deleted")
+                .add_enabled(existing, widgets::danger_button(ui, DELETE))
+                .on_disabled_hover_text(DELETE_DISABLED)
                 .clicked()
             {
                 self.confirm = Some(Confirm::Delete);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let close = ui.button("Close").on_hover_text("Close the window (Esc)");
+                let close = ui.button(CLOSE).on_hover_text(CLOSE_HINT);
                 if close.clicked() && self.request_close() {
                     *action = EditAction::Close;
                 }
-                let save = widgets::primary_button(ui, "Save");
-                if ui
-                    .add(save)
-                    .on_hover_text("Save the entry (Ctrl+S)")
-                    .clicked()
-                {
+                let save = widgets::primary_button(ui, SAVE);
+                if ui.add(save).on_hover_text(SAVE_HINT).clicked() {
                     *action = self.save();
                 }
             });
@@ -372,17 +425,13 @@ impl EditWindow {
         }
 
         let name = self.form.environment.trim();
-        let new_environment = (!name.is_empty() && self.environment().is_none()).then(|| {
-            format!(
-                "New environment, saved as {}",
-                file_name_for_environment(name)
-            )
-        });
+        let new_environment = (!name.is_empty() && self.environment().is_none())
+            .then(|| new_environment_hint(&file_name_for_environment(name)));
         let names: Vec<&str> = self.environments.iter().map(|e| e.name.as_str()).collect();
         let error = error_of(&self.field_errors, Field::Environment);
         let (changed, environments_open) = widgets::form_field(
             ui,
-            "Environment",
+            ENVIRONMENT,
             new_environment.as_deref(),
             error,
             |ui, label| {
@@ -391,7 +440,7 @@ impl EditWindow {
                     Id::unique("environment"),
                     &mut self.form.environment,
                     &names,
-                    "Existing or new environment",
+                    ENVIRONMENT_HINT,
                 );
                 (field.response.labelled_by(label).changed(), field.is_open)
             },
@@ -400,12 +449,12 @@ impl EditWindow {
             self.clear_error(Field::Environment);
         }
 
-        widgets::form_field(ui, "Type", None, None, |ui, _| {
+        widgets::form_field(ui, TYPE, None, None, |ui, _| {
             ui.add_enabled_ui(!existing, |ui| {
                 ui.horizontal(|ui| {
                     for (kind, label) in [
-                        (EntryKind::Shortcut, "Shortcut"),
-                        (EntryKind::Command, "Command"),
+                        (EntryKind::Shortcut, SHORTCUT),
+                        (EntryKind::Command, COMMAND),
                     ] {
                         ui.radio_value(&mut self.form.kind, kind, label)
                             .on_disabled_hover_text(TYPE_FIXED);
@@ -415,10 +464,10 @@ impl EditWindow {
         });
 
         let error = error_of(&self.field_errors, Field::Name);
-        let response = widgets::form_field(ui, "Name", None, error, |ui, label| {
+        let response = widgets::form_field(ui, NAME, None, error, |ui, label| {
             ui.add(
                 TextEdit::singleline(&mut self.form.name)
-                    .hint_text("What the entry does")
+                    .hint_text(NAME_HINT)
                     .desired_width(f32::INFINITY),
             )
             .labelled_by(label)
@@ -435,17 +484,17 @@ impl EditWindow {
                 // The editor shows errors of the text it edits itself.
                 let error =
                     error_of(&self.field_errors, Field::Keys).filter(|_| !self.keys.shows_error());
-                widgets::form_field(ui, "Keys", None, error, |ui, _| {
+                widgets::form_field(ui, KEYS, None, error, |ui, _| {
                     self.keys.ui(ui, self.os);
                 });
             }
             EntryKind::Command => {
                 let error = error_of(&self.field_errors, Field::Command);
-                let changed = widgets::form_field(ui, "Command", None, error, |ui, label| {
+                let changed = widgets::form_field(ui, COMMAND, None, error, |ui, label| {
                     ui.add(
                         TextEdit::multiline(&mut self.form.command)
                             .code_editor()
-                            .hint_text("Placeholders are written as <name>")
+                            .hint_text(COMMAND_HINT)
                             .desired_rows(4)
                             .desired_width(f32::INFINITY),
                     )
@@ -458,7 +507,7 @@ impl EditWindow {
             }
         }
 
-        widgets::form_field(ui, "Description", None, None, |ui, label| {
+        widgets::form_field(ui, DESCRIPTION, None, None, |ui, label| {
             ui.add(
                 TextEdit::multiline(&mut self.form.description)
                     .desired_rows(3)
@@ -470,31 +519,31 @@ impl EditWindow {
         let categories: Vec<&str> = find_environment(&self.environments, &self.form.environment)
             .map(|environment| environment.categories.iter().map(String::as_str).collect())
             .unwrap_or_default();
-        let categories_open = widgets::form_field(ui, "Category", None, None, |ui, label| {
+        let categories_open = widgets::form_field(ui, CATEGORY, None, None, |ui, label| {
             let field = widgets::suggestion_field(
                 ui,
                 Id::unique("category"),
                 &mut self.form.category,
                 &categories,
-                "Existing or new category",
+                CATEGORY_HINT,
             );
             field.response.labelled_by(label);
             field.is_open
         });
         self.suggestions_open = environments_open || categories_open;
 
-        widgets::form_field(ui, "Operating system", None, None, |ui, _| {
+        widgets::form_field(ui, OPERATING_SYSTEM, None, None, |ui, _| {
             ui.horizontal(|ui| {
-                ui.radio_value(&mut self.form.os, None, "All");
-                ui.radio_value(&mut self.form.os, Some(Os::Windows), "Windows");
-                ui.radio_value(&mut self.form.os, Some(Os::Linux), "Linux");
+                ui.radio_value(&mut self.form.os, None, ALL);
+                ui.radio_value(&mut self.form.os, Some(Os::Windows), WINDOWS);
+                ui.radio_value(&mut self.form.os, Some(Os::Linux), LINUX);
             });
         });
 
-        widgets::form_field(ui, "Keywords", None, None, |ui, label| {
+        widgets::form_field(ui, KEYWORDS, None, None, |ui, label| {
             ui.add(
                 TextEdit::singleline(&mut self.form.keywords)
-                    .hint_text("Comma-separated")
+                    .hint_text(KEYWORDS_HINT)
                     .desired_width(f32::INFINITY),
             )
             .labelled_by(label);
@@ -509,12 +558,9 @@ impl EditWindow {
     /// Shows the pending confirmation, if any, and carries out the answer.
     fn confirm_ui(&mut self, ui: &mut Ui) -> Option<EditAction> {
         let (question, button) = match self.confirm.as_ref()? {
-            Confirm::Delete => ("Delete this entry?", "Delete"),
-            Confirm::DiscardAndClose => ("Discard the unsaved changes?", "Discard"),
-            Confirm::DiscardAndOpen(_) => (
-                "Discard the unsaved changes and open the other entry?",
-                "Discard",
-            ),
+            Confirm::Delete => (DELETE_QUESTION, DELETE),
+            Confirm::DiscardAndClose => (DISCARD_QUESTION, DISCARD),
+            Confirm::DiscardAndOpen(_) => (DISCARD_AND_OPEN_QUESTION, DISCARD),
         };
         let answer = widgets::confirmation(ui.ctx(), Id::unique("edit_confirm"), question, button);
         match answer? {
@@ -599,8 +645,9 @@ impl EditWindow {
                 name: environment,
             },
         };
-        save_entry(self.original.as_ref(), target, form.kind, &values)
-            .map_err(|error| SaveError::Write(error.to_string()))
+        save_entry(self.original.as_ref(), target, form.kind, &values).map_err(|error| {
+            SaveError::Write(write_error_message(SAVE_FAILED, &error, &self.data_dir))
+        })
     }
 
     fn delete(&mut self) -> EditAction {
@@ -610,7 +657,7 @@ impl EditWindow {
         match delete_entry(original) {
             Ok(()) => EditAction::Close,
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.error = Some(write_error_message(DELETE_FAILED, &error, &self.data_dir));
                 EditAction::None
             }
         }
@@ -619,7 +666,7 @@ impl EditWindow {
     /// Continues with a new, unsaved entry with the current values.
     fn duplicate(&mut self) {
         self.original = None;
-        self.form.name = format!("{} (copy)", self.form.name.trim());
+        self.form.name = format!("{} {COPY_SUFFIX}", self.form.name.trim());
         self.field_errors.clear();
         self.error = None;
         self.focus_name = true;
@@ -741,6 +788,24 @@ mod tests {
         assert!(window.original.is_none());
         assert_eq!(window.form.name, "Close tab (copy)");
         assert!(window.is_dirty());
+    }
+
+    #[test]
+    fn write_error_message_shortens_the_path_and_says_what_to_do() {
+        let data_dir = PathBuf::from("/data");
+        let error = WriteError::ChangedOnDisk {
+            path: data_dir.join("firefox.toml"),
+        };
+        assert_eq!(
+            write_error_message(SAVE_FAILED, &error, &data_dir),
+            "The entry could not be saved: firefox.toml changed on disk. \
+             Close the window and open the entry again."
+        );
+        let error = WriteError::Invalid("invalid keys: empty".to_string());
+        assert_eq!(
+            write_error_message(DELETE_FAILED, &error, &data_dir),
+            "The entry could not be deleted: invalid keys: empty."
+        );
     }
 
     fn fields(errors: &[(Field, String)]) -> Vec<Field> {

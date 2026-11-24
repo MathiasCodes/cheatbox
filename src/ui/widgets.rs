@@ -11,6 +11,10 @@ use egui::{
 
 use super::theme;
 
+const CANCEL: &str = "Cancel";
+/// Starts every error in a status line or message area.
+const ERROR_PREFIX: &str = "Error:";
+
 /// The button of the main action of a window or dialog.
 pub fn primary_button(ui: &Ui, text: &str) -> Button<'static> {
     let palette = theme::palette(ui);
@@ -109,6 +113,19 @@ fn suggestions(choices: &[&str], text: &str, show_all: bool) -> Vec<Suggestion> 
         .collect()
 }
 
+/// An error in a message area: in the danger colour and with the error prefix,
+/// so that it is recognisable without colour.
+pub fn error_message(ui: &mut Ui, message: &str) {
+    ui.label(RichText::new(format!("{ERROR_PREFIX} {message}")).color(theme::palette(ui).danger));
+}
+
+/// A muted text centred in the remaining area, saying why it is empty.
+pub fn empty_state(ui: &mut Ui, text: &str) {
+    ui.centered_and_justified(|ui| {
+        ui.label(RichText::new(text).weak());
+    });
+}
+
 /// A pill for an active filter or context.
 pub fn chip(ui: &mut Ui, text: &str) {
     let palette = theme::palette(ui);
@@ -195,7 +212,7 @@ pub fn confirmation(ctx: &Context, id: Id, question: &str, confirm: &str) -> Opt
         ui.label(question);
         ui.add_space(theme::M);
         ui.with_layout(Layout::right_to_left(egui::Align::Min), |ui| {
-            if ui.button("Cancel").clicked() {
+            if ui.button(CANCEL).clicked() {
                 answer = Some(false);
             }
             if ui.add(danger_button(ui, confirm)).clicked() {

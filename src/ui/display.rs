@@ -227,18 +227,30 @@ fn is_placeholder_name(name: &str) -> bool {
     !name.is_empty() && name.trim() == name
 }
 
-/// One line of the error area: `file:line: message`, with paths inside the data
-/// directory shortened to the file name.
-pub fn error_line(error: &LoadError, data_dir: &Path) -> String {
-    let path = error.path.strip_prefix(data_dir).unwrap_or(&error.path);
-    let path = if path.as_os_str().is_empty() {
-        &error.path
-    } else {
-        path
-    };
+/// `path` for messages: inside the data directory shortened to the file name,
+/// else in full.
+pub fn short_path(path: &Path, data_dir: &Path) -> String {
+    match path.strip_prefix(data_dir) {
+        Ok(short) if !short.as_os_str().is_empty() => short.display().to_string(),
+        _ => path.display().to_string(),
+    }
+}
+
+/// The technical cause of a load error: the line, if known, and the message.
+pub fn load_cause(error: &LoadError) -> String {
     match error.line {
-        Some(line) => format!("{}:{}: {}", path.display(), line, error.message),
-        None => format!("{}: {}", path.display(), error.message),
+        Some(line) => format!("line {line}: {}", error.message),
+        None => error.message.clone(),
+    }
+}
+
+/// `text` ending with a full stop, unless it already ends with a sentence mark.
+pub fn sentence(text: &str) -> String {
+    let text = text.trim_end();
+    if text.ends_with(['.', '!', '?']) {
+        text.to_string()
+    } else {
+        format!("{text}.")
     }
 }
 
@@ -595,34 +607,37 @@ mod tests {
     }
 
     #[test]
-    fn error_line_shortens_data_files() {
+    fn short_path_shortens_data_files_only() {
         let data_dir = PathBuf::from("/home/user/Cheatbox-Data");
-        let error = LoadError {
-            path: data_dir.join("firefox.toml"),
+        assert_eq!(
+            short_path(&data_dir.join("firefox.toml"), &data_dir),
+            "firefox.toml"
+        );
+        let other = PathBuf::from("/etc/config.toml");
+        assert_eq!(short_path(&other, &data_dir), other.display().to_string());
+        assert_eq!(
+            short_path(&data_dir, &data_dir),
+            data_dir.display().to_string()
+        );
+    }
+
+    #[test]
+    fn load_cause_names_the_line_if_known() {
+        let mut error = LoadError {
+            path: PathBuf::from("firefox.toml"),
             line: Some(3),
             message: "bad".to_string(),
         };
-        assert_eq!(error_line(&error, &data_dir), "firefox.toml:3: bad");
+        assert_eq!(load_cause(&error), "line 3: bad");
+        error.line = None;
+        assert_eq!(load_cause(&error), "bad");
+    }
 
-        let error = LoadError {
-            path: PathBuf::from("/etc/config.toml"),
-            line: None,
-            message: "bad".to_string(),
-        };
-        assert_eq!(
-            error_line(&error, &data_dir),
-            format!("{}: bad", error.path.display())
-        );
-
-        let error = LoadError {
-            path: data_dir.clone(),
-            line: None,
-            message: "missing".to_string(),
-        };
-        assert_eq!(
-            error_line(&error, &data_dir),
-            format!("{}: missing", data_dir.display())
-        );
+    #[test]
+    fn sentence_ends_with_one_full_stop() {
+        assert_eq!(sentence("It failed"), "It failed.");
+        assert_eq!(sentence("Access is denied. "), "Access is denied.");
+        assert_eq!(sentence("Really?"), "Really?");
     }
 
     #[test]

@@ -379,7 +379,7 @@ impl App {
         };
         let (control, errors) = PopupControl::new(window, &self.settings.hotkey, notify)?;
         for error in errors {
-            self.popup.add_platform_error(error);
+            self.popup.add_hotkey_error(&self.settings.hotkey, &error);
         }
         self.control = Some(control);
         Ok(())
@@ -542,8 +542,7 @@ impl App {
             }
             Err(error) => {
                 self.edit = None;
-                self.popup
-                    .add_platform_error(format!("cannot open the edit window: {error}"));
+                self.popup.add_edit_window_error(&error);
                 self.request_popup_redraw();
             }
         }

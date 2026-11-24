@@ -149,11 +149,9 @@ impl fmt::Display for WriteError {
             WriteError::Invalid(message) => f.write_str(message),
             WriteError::Io { path, source } => write!(f, "{}: {source}", path.display()),
             WriteError::Parse { path, message } => write!(f, "{}: {message}", path.display()),
-            WriteError::ChangedOnDisk { path } => write!(
-                f,
-                "{}: the entry has changed on disk; close the edit window and open the entry again",
-                path.display()
-            ),
+            WriteError::ChangedOnDisk { path } => {
+                write!(f, "{}: the entry has changed on disk", path.display())
+            }
             WriteError::Exists { path } => write!(f, "{}: the file already exists", path.display()),
         }
     }
