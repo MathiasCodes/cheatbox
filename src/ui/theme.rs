@@ -1,4 +1,4 @@
-//! Design tokens and the egui theme, as described in `docs/ui-styleguide.adoc`.
+//! Design tokens and the egui theme, as described in `docs/ui-styleguide.md`.
 //!
 //! Depends on egui only, so that it can be copied into other applications.
 

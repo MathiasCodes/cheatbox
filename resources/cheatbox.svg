@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
   <!-- Cheatbox application icon: a key cap with a question mark, in the
-       accent colours of docs/ui-styleguide.adoc. Source of cheatbox.ico;
+       accent colours of docs/ui-styleguide.md. Source of cheatbox.ico;
        regenerate it with tools/render-icon.sh. -->
   <rect x="2" y="2" width="60" height="60" rx="14" fill="#0F6CBD"/>
   <rect x="12" y="11" width="40" height="42" rx="8" fill="#0A4A85"/>

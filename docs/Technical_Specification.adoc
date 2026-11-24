@@ -109,7 +109,7 @@ The environment is that of the context chip, else that of the selected entry; th
 * Both windows use the system fonts, loaded at start-up: Segoe UI, Segoe UI Semibold (else Bold) and Cascadia Mono (else Consolas) on Windows, the fontconfig matches for `sans-serif`, `sans-serif:bold` and `monospace` on Linux (on KDE the configured general and fixed-width fonts).
   egui's built-in fonts remain as fallback for missing glyphs and for a font that cannot be found or is not a valid font file.
 * The popup has a one-pixel border, because it is borderless and would otherwise blend into a background of similar colour.
-* Spacing, fonts and colours follow the link:ui-styleguide.adoc[UI style guide].
+* Spacing, fonts and colours follow the link:ui-styleguide.md[UI style guide].
   Both windows follow the system's light or dark mode; if the system does not report it, they are light.
 * A row under the mouse pointer is highlighted.
 * Labels cannot be selected, so the text cursor appears over text fields only.

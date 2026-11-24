@@ -1,4 +1,4 @@
-//! Reusable widgets, as described in `docs/ui-styleguide.adoc`.
+//! Reusable widgets, as described in `docs/ui-styleguide.md`.
 //!
 //! Depends on egui and the theme module only, so that it can be copied into
 //! other applications together with it.
