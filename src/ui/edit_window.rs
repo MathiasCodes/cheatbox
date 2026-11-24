@@ -18,7 +18,7 @@ use super::{theme, widgets};
 /// Wayland app id; differs from the popup's, so window rules for the popup do
 /// not apply to the edit window.
 #[cfg(target_os = "linux")]
-const APP_ID: &str = "cheatbox-edit";
+const APP_ID: &str = "io.github.cheatbox.Cheatbox.Edit";
 const TITLE_EDIT: &str = "Cheatbox – Edit";
 const TITLE_NEW: &str = "Cheatbox – New entry";
 /// Logical size of the window.

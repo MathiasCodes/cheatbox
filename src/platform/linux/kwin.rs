@@ -139,7 +139,7 @@ mod tests {
     fn script_has_all_placeholders_filled() {
         let text = script_text();
         assert!(!text.contains("__"), "unfilled placeholder in the script");
-        assert!(text.contains(r#"const APP_ID = "cheatbox";"#));
+        assert!(text.contains(r#"const APP_ID = "io.github.cheatbox.Cheatbox";"#));
         assert!(text.contains(r#"const SHORTCUT_KEYS = "Meta+Y";"#));
         assert!(text.contains(r#"const SERVICE = "io.github.cheatbox.Cheatbox";"#));
     }

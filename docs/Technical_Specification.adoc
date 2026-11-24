@@ -155,7 +155,7 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 * Closing the window with unsaved changes, including with the window's close button, asks whether to discard them.
 * Closing the edit window never ends the application.
   Without a resident process, the application exits when the edit window is closed and the popup is hidden.
-* On Linux the window has the Wayland app id `cheatbox-edit`, so window rules for the popup do not apply to it.
+* On Linux the window has the Wayland app id `io.github.cheatbox.Cheatbox.Edit`, so window rules for the popup do not apply to it.
 
 [[shortcut-editor]]
 === Shortcut editor
@@ -359,7 +359,7 @@ Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no ins
 * reports its active-window state on `windowActivated`; Cheatbox rejects focus and activation reports from an older hide epoch before applying them;
 * sets the Cheatbox window to stay above other windows and hides it from the task bar, the pager and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded;
 * minimises the window when it appears, so the resident instance starts hidden, unless the popup was asked for before the window existed;
-* manages only the popup, identified by the resource class `cheatbox`; the edit window (`cheatbox-edit`) is a regular window.
+* manages only the popup, identified by the resource class `io.github.cheatbox.Cheatbox`; the edit window (`io.github.cheatbox.Cheatbox.Edit`) is a regular window.
 
 Activation through the script is not blocked by KWin's focus stealing prevention.
 Cheatbox hides the popup itself by minimising its window.

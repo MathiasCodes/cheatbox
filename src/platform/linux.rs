@@ -18,7 +18,7 @@ use winit::window::Window;
 use super::{Instance, PlatformEvent, Request};
 
 /// Wayland app id of the popup; KWin reports it as the window's resource class.
-pub const APP_ID: &str = "cheatbox";
+pub const APP_ID: &str = "io.github.cheatbox.Cheatbox";
 
 /// Callback for events of the popup.
 type Notify = Box<dyn Fn(PlatformEvent) + Send + Sync>;

@@ -12,7 +12,7 @@ function script({ active = 'popup', mapped = true } = {}) {
     const calls = [];
     const pendingPrepare = [];
     const popup = {
-        resourceClass: 'cheatbox', minimized: active === 'hidden',
+        resourceClass: 'io.github.cheatbox.Cheatbox', minimized: active === 'hidden',
         frameGeometry: { x: 0, y: 0, width: 200, height: 100 },
     };
     const previous = { resourceClass: 'editor' };
@@ -46,7 +46,7 @@ function script({ active = 'popup', mapped = true } = {}) {
         },
     };
     vm.runInNewContext(template.replace(/__([A-Z_]+)__/g, (_, key) =>
-        JSON.stringify(key === 'APP_ID' ? 'cheatbox' : 'mock')), context);
+        JSON.stringify(key === 'APP_ID' ? 'io.github.cheatbox.Cheatbox' : 'mock')), context);
     assert.equal(shortcuts.length, 1, 'only one KDE shortcut is registered');
     return {
         calls, popup, workspace, shortcuts,
