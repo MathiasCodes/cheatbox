@@ -94,7 +94,7 @@ On Linux or Windows in Git Bash, install a native release build with Bash, Rust 
 ./publish.sh --verbose    # Show build output
 ```
 
-Run `./publish.sh --help` for all options. The script builds only `cheatbox` with the locked dependencies in its own repository, then installs it at `~/.local/bin/cheatbox` on Linux or `%USERPROFILE%\AppData\Local\bin\cheatbox.exe` on Windows (Git Bash requires `cygpath`). Ensure that directory is on your `PATH`. The script refuses an existing symlink at the destination and stages the new executable there before replacing the old one; if replacement is blocked on Windows, close Cheatbox and retry. Restart any running Cheatbox after installation. Configuration and data directories are unchanged.
+Run `./publish.sh --help` for all options. The script builds only `cheatbox` with the locked dependencies in its own repository, then installs it at `~/.local/bin/cheatbox` on Linux or `%USERPROFILE%\AppData\Local\bin\cheatbox.exe` on Windows (Git Bash requires `cygpath`). Ensure that directory is on your `PATH`. The script refuses an existing symlink at the destination and stages the new executable there before replacing the old one; if replacement is blocked on Windows, close Cheatbox and retry. On Linux it also installs the desktop entries and the icon below `~/.local/share`, so that KDE shows Cheatbox's windows with their icon and name. Restart any running Cheatbox after installation. Configuration and data directories are unchanged.
 
 ## Migration from the YAML format
 

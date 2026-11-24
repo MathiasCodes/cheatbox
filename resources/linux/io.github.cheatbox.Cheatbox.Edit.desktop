@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cheatbox – Edit
+Exec=@BINARY@
+Icon=io.github.cheatbox.Cheatbox
+StartupWMClass=io.github.cheatbox.Cheatbox.Edit
+Terminal=false
+NoDisplay=true

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Cheatbox
+Comment=Launcher popup for keyboard shortcuts and shell commands
+Exec=@BINARY@
+Icon=io.github.cheatbox.Cheatbox
+StartupWMClass=io.github.cheatbox.Cheatbox
+Terminal=false
+Categories=Utility;

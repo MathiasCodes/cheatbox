@@ -3,7 +3,9 @@
 set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly SCRIPT_VERSION=1.0.0
+readonly SCRIPT_VERSION=1.1.0
+readonly APP_ID=io.github.cheatbox.Cheatbox
+readonly ICON_SOURCE=resources/cheatbox.svg
 readonly COLOR_RESET='\033[0m'
 readonly COLOR_GREEN='\033[0;32m'
 readonly COLOR_YELLOW='\033[1;33m'
@@ -26,7 +28,8 @@ Usage: ./publish.sh [OPTIONS]
 
 Build cheatbox in release mode and deploy to a platform-specific location:
   - Windows (Git Bash): %USERPROFILE%\AppData\Local\bin\cheatbox.exe
-  - Linux: ~/.local/bin/cheatbox
+  - Linux: ~/.local/bin/cheatbox, plus desktop entries in
+    ~/.local/share/applications and the icon in ~/.local/share/icons
 
 Options:
   -h, --help       Show this help message and exit
@@ -154,6 +157,38 @@ else
     fi
     staged=''
     success 'Deployment completed'
+fi
+
+if [[ "$platform" = linux ]]; then
+    # KDE takes window icons and names on Wayland from the desktop entry named after the app id.
+    data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    applications_dir="$data_home/applications"
+    icon_destination="$data_home/icons/hicolor/scalable/apps/$APP_ID.svg"
+    info 'Installing desktop entries and icon...'
+    for entry in "$SCRIPT_DIR"/resources/linux/*.desktop; do
+        entry_destination="$applications_dir/$(basename -- "$entry")"
+        if (( dry_run )); then
+            printf 'Would install: %s -> %s\n' "$entry" "$entry_destination"
+        else
+            verbose "Installing: $entry_destination"
+            mkdir -p -- "$applications_dir"
+            content="$(<"$entry")"
+            printf '%s\n' "${content//@BINARY@/\"$destination\"}" >"$entry_destination" \
+                || fail "could not write desktop entry: $entry_destination"
+        fi
+    done
+    if (( dry_run )); then
+        printf 'Would install: %s -> %s\n' "$ICON_SOURCE" "$icon_destination"
+    else
+        verbose "Installing: $icon_destination"
+        mkdir -p -- "$(dirname -- "$icon_destination")"
+        cp -- "$SCRIPT_DIR/$ICON_SOURCE" "$icon_destination" || fail "could not install icon: $icon_destination"
+        if command -v kbuildsycoca6 >/dev/null 2>&1; then
+            verbose 'Refreshing the KDE service cache'
+            kbuildsycoca6 >/dev/null 2>&1 || warning 'kbuildsycoca6 failed; KDE picks up the entries after the next login'
+        fi
+        success 'Desktop entries and icon installed'
+    fi
 fi
 
 if [[ "$platform" = linux && ":$PATH:" != *":$target_dir:"* ]]; then
