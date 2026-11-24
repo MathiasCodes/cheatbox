@@ -1,4 +1,4 @@
-//! Embeds the icon and version information into the Windows executable.
+//! Embeds the icon, manifest and version information into the Windows executable.
 
 fn main() {
     println!("cargo:rerun-if-changed=resources");
@@ -10,6 +10,7 @@ fn main() {
     let mut resource = winresource::WindowsResource::new();
     resource
         .set_icon("resources/cheatbox.ico")
+        .set_manifest_file("resources/cheatbox.exe.manifest")
         .set("ProductName", "Cheatbox")
         .set("FileDescription", "Cheatbox");
 
