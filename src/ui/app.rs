@@ -102,6 +102,7 @@ impl PopupPresentation {
     /// KWin reports true only for its active, unminimised popup. Do not use
     /// that report to open the gate during a first show or after a local hide:
     /// only a popup already painted with focus in this epoch can recover.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn kwin_focus(&mut self, active: bool, platform_visible: bool) -> bool {
         if !active {
             self.focused = false;
@@ -182,6 +183,7 @@ struct FocusLoss {
 }
 
 impl FocusLoss {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn stale_serial(&self, serial: i32) -> bool {
         self.kwin_serial.is_some_and(|latest| serial < latest)
     }
@@ -221,6 +223,7 @@ impl FocusLoss {
         }
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn kwin_focus(&mut self, active: bool, serial: i32, now: Instant, enabled: bool) -> bool {
         if self.kwin_serial.is_some_and(|previous| serial <= previous) {
             return false;
