@@ -10,8 +10,8 @@ Cheatbox is the reference implementation; the rules are written so that they app
 
 The style guide does not prescribe the language of the user interface; examples are in English.
 
-This version covers design tokens, the theme, widgets, window types, interaction, feedback, and language and formats.
-Platform integration and code patterns are to be added.
+This version covers design tokens, the theme, widgets, window types, interaction, feedback, language and formats, and platform integration.
+Code patterns are to be added.
 
 == Principles
 
@@ -470,7 +470,7 @@ Dialogs are egui modals inside a window, not operating system windows.
 * At its default size, a window shows its content without scrolling.
   Sizes and minimum sizes are named constants in logical pixels.
 * The title bar follows the system's light or dark mode; egui leaves it to the operating system.
-* On Linux, every kind of window has its own Wayland app id, so that window rules can tell them apart.
+* On Linux, every kind of window has its own Wayland <<app-id,app id>>, so that window rules can tell them apart.
 
 [[interaction]]
 == Interaction
@@ -653,3 +653,64 @@ With several languages, the formats are part of the catalogues.
 |===
 
 Key names in data formats, such as the key notation of Cheatbox's data files, are not user interface text and do not change with the language.
+
+[[platform-integration]]
+== Platform integration
+
+How an application presents itself to the operating system and behaves towards it.
+Details that only concern one application, such as Cheatbox's KWin script, belong in its technical specification.
+
+=== Windows executable
+
+* `build.rs` embeds the following with `winresource`:
+** the application icon;
+** `ProductName`, `FileDescription` and the version from `Cargo.toml`;
+** `CompanyName` and `LegalCopyright`, where the application has them.
+* Every application embeds an application manifest with:
+** `asInvoker`, so that it never asks for administrator rights;
+** `PerMonitorV2` DPI awareness;
+** UTF-8 as the active code page;
+** `longPathAware`;
+** Common Controls 6, if the application uses native dialogs.
+* Release builds use `windows_subsystem = "windows"`, so that no console window opens.
+  An application with command line output attaches to the parent's console with `AttachConsole`.
+
+=== Application icon
+
+* One SVG file is the source of the icon.
+  A script renders it into an `.ico` file with the sizes 16 to 256 px; on Linux the SVG is installed as it is.
+* On Windows and X11, the window icon is set at runtime from the embedded icon.
+  On Wayland, the compositor takes it from the desktop entry only.
+
+[[app-id]]
+=== App id and desktop entry
+
+* The app id is a reverse-DNS name, such as `io.github.cheatbox.Cheatbox`.
+  If the application owns a D-Bus name, the app id is the same.
+* A secondary window with its own app id appends a suffix, such as `io.github.cheatbox.Cheatbox.Edit`.
+* On Linux, every app id has a desktop entry `<app id>.desktop` with `Name`, `Icon` and `StartupWMClass` set to the app id, so that KDE can match windows, icon and name.
+  Desktop entries for secondary windows add `NoDisplay=true`, so that they do not appear in the application menu.
+* The icon is installed as `~/.local/share/icons/hicolor/scalable/apps/<app id>.svg`.
+
+=== Installation and storage locations
+
+* An application is installed per user and never needs administrator or root rights:
+** on Windows, to `%LOCALAPPDATA%`, such as `%USERPROFILE%\AppData\Local\bin`;
+** on Linux, the executable to `~/.local/bin`, desktop entries to `~/.local/share/applications` and the icon as above.
+* The installation script also installs the desktop entries and the icon.
+* Configuration and data are stored per user under `dirs::config_dir()/<application>`, never next to the executable or under `Program Files`.
+
+=== Instances and autostart
+
+* An application with a <<window-types,launcher popup>> runs once per user session.
+  A second start forwards its request, such as showing the popup, to the running instance and ends.
+* An application with a main window may run several times.
+* Autostart is set up by the user, not by the application:
+** on Windows, a shortcut in the Startup folder;
+** on KDE, `~/.config/autostart/<app id>.desktop`.
+
+=== Wayland limitations
+
+* Wayland does not let an application do some things that window types need, such as registering a global hotkey, keeping a window on top or hiding and restoring it.
+  On KDE, the application ships a KWin script for them and loads it at runtime over D-Bus.
+* On other Wayland desktops, the application degrades in a predictable way: the user binds a desktop shortcut to a command such as `cheatbox show`, which forwards the request to the running instance.
