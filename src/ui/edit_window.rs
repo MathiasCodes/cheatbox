@@ -57,6 +57,7 @@ const DELETE_QUESTION: &str = "Delete this entry?";
 const DISCARD: &str = "Discard";
 const DISCARD_QUESTION: &str = "Discard the unsaved changes?";
 const DISCARD_AND_OPEN_QUESTION: &str = "Discard the unsaved changes and open the other entry?";
+const DISCARD_AND_QUIT_QUESTION: &str = "Discard the unsaved changes and quit Cheatbox?";
 const COPY_SUFFIX: &str = "(copy)";
 const SAVE_FAILED: &str = "The entry could not be saved";
 const DELETE_FAILED: &str = "The entry could not be deleted";
@@ -101,6 +102,8 @@ pub struct EditRequest {
 pub enum EditAction {
     None,
     Close,
+    /// Exit the application.
+    Quit,
 }
 
 /// An environment as offered in the window.
@@ -147,6 +150,7 @@ enum Confirm {
     Delete,
     DiscardAndClose,
     DiscardAndOpen(Box<EditRequest>),
+    DiscardAndQuit,
 }
 
 /// State of the edit window.
@@ -246,6 +250,17 @@ impl EditWindow {
     pub fn request_close(&mut self) -> bool {
         if self.is_dirty() {
             self.confirm = Some(Confirm::DiscardAndClose);
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Whether the application can exit now; asks first if there are unsaved
+    /// changes. The question replaces any pending confirmation.
+    pub fn request_quit(&mut self) -> bool {
+        if self.is_dirty() {
+            self.confirm = Some(Confirm::DiscardAndQuit);
             false
         } else {
             true
@@ -561,6 +576,7 @@ impl EditWindow {
             Confirm::Delete => (DELETE_QUESTION, DELETE),
             Confirm::DiscardAndClose => (DISCARD_QUESTION, DISCARD),
             Confirm::DiscardAndOpen(_) => (DISCARD_AND_OPEN_QUESTION, DISCARD),
+            Confirm::DiscardAndQuit => (DISCARD_AND_QUIT_QUESTION, DISCARD),
         };
         let answer = widgets::confirmation(ui.ctx(), Id::unique("edit_confirm"), question, button);
         match answer? {
@@ -575,6 +591,7 @@ impl EditWindow {
                     self.load(*request);
                     None
                 }
+                Confirm::DiscardAndQuit => Some(EditAction::Quit),
             },
         }
     }
@@ -779,6 +796,17 @@ mod tests {
         assert!(matches!(window.confirm, Some(Confirm::DiscardAndClose)));
         assert!(!window.open(request(None)));
         assert!(matches!(window.confirm, Some(Confirm::DiscardAndOpen(_))));
+    }
+
+    #[test]
+    fn quit_with_unsaved_changes_needs_confirmation() {
+        let mut window = EditWindow::new(request(Some((0, EntryKind::Shortcut, 0))));
+        assert!(window.request_quit());
+        assert!(window.confirm.is_none());
+        window.form.name.push('!');
+        window.confirm = Some(Confirm::Delete);
+        assert!(!window.request_quit());
+        assert!(matches!(window.confirm, Some(Confirm::DiscardAndQuit)));
     }
 
     #[test]

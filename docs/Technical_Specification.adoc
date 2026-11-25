@@ -153,6 +153,7 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
   Validation errors are shown below their fields until the field changes; write errors and entries changed on disk are shown above the buttons.
 * After a successful save or delete the window closes; the popup shows the change the next time it opens.
 * Closing the window with unsaved changes, including with the window's close button, asks whether to discard them.
+* `cheatbox quit` with unsaved changes shows the window and asks whether to discard them and quit, replacing any other pending question; if declined, Cheatbox keeps running.
 * Closing the edit window never ends the application.
   Without a resident process, the application exits when the edit window is closed and the popup is hidden.
 * On Linux the window has the Wayland app id `io.github.cheatbox.Cheatbox.Edit`, so window rules for the popup do not apply to it.
@@ -307,7 +308,8 @@ If an instance is already running, the popup is shown instead.
 |Shows or brings forward the popup without resetting it if already active; starts the instance first if none is running.
 
 |`cheatbox quit`
-|Asks the running instance to exit.
+|Asks the running instance to exit; with unsaved changes in the edit window, it asks first.
+The command returns without waiting for the answer.
 
 |`cheatbox --help`
 |Shows the usage.

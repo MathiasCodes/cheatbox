@@ -408,7 +408,7 @@ impl App {
     /// no empty window flashes up.
     fn handle_request(&mut self, event_loop: &ActiveEventLoop, request: Request) {
         if request == Request::Quit {
-            event_loop.exit();
+            self.quit(event_loop);
             return;
         }
         // KWin confirms an active shortcut without resetting the popup. Do not
@@ -424,6 +424,21 @@ impl App {
             }
             _ => self.pending = Some(request),
         }
+    }
+
+    /// Exits the application. With unsaved changes in the edit window, the
+    /// window is shown and asks first.
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(edit), Some(id)) = (self.edit.as_mut(), self.edit_window)
+            && !edit.request_quit()
+        {
+            if let Some(managed) = self.windows.get(&id) {
+                show_window(managed.egui.window());
+                managed.egui.window().request_redraw();
+            }
+            return;
+        }
+        event_loop.exit();
     }
 
     /// Hides and resets the popup. On Wayland the reset is painted on the next
@@ -597,8 +612,10 @@ impl App {
             show_window(window);
             self.hide_popup(event_loop);
         }
-        if action == EditAction::Close {
-            self.close_edit(event_loop);
+        match action {
+            EditAction::None => {}
+            EditAction::Close => self.close_edit(event_loop),
+            EditAction::Quit => event_loop.exit(),
         }
     }
 
