@@ -22,6 +22,11 @@ fn main() -> ExitCode {
             print!("{}", cli::USAGE);
             return ExitCode::SUCCESS;
         }
+        Ok(Cli::Version) => {
+            platform::attach_console();
+            println!("cheatbox {}", cheatbox::VERSION);
+            return ExitCode::SUCCESS;
+        }
         Err(error) => {
             platform::attach_console();
             eprintln!("cheatbox: {error}\n\n{}", cli::USAGE);

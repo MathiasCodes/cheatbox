@@ -261,6 +261,7 @@ A window that appears on a global hotkey to do one thing quickly, such as Cheatb
 
 - Borderless, always on top, without a task bar entry, with a fixed size.
 - A one-pixel outline in `border` and an inner margin of `M`.
+- It has no title bar, so it shows the version right-aligned in the top row, `Small` in `text_muted`.
 - Centred on the active screen, or where the platform requires; on KDE under the mouse pointer.
 - Closes on `Esc`, after its action and when it loses the focus.
 - The application keeps running in the background, so that the popup appears without start-up delay.

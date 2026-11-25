@@ -1,4 +1,4 @@
-//! The launcher popup: context chip, search field, entry list and error area.
+//! The launcher popup: context chip, search field, version, entry list and error area.
 
 use std::path::{Path, PathBuf};
 
@@ -374,20 +374,24 @@ impl Popup {
                     if let Some(context) = self.context {
                         widgets::chip(ui, &self.environments[context].name);
                     }
-                    let response = ui.add(
-                        TextEdit::singleline(&mut self.search)
-                            .hint_text(SEARCH_HINT)
-                            .desired_width(f32::INFINITY),
-                    );
-                    if response.changed() {
-                        self.query = Query::new(&self.search);
-                        self.selected = 0;
-                        self.refresh();
-                        self.scroll_to_selected = true;
-                    }
-                    if std::mem::take(&mut self.focus_search) {
-                        response.request_focus();
-                    }
+                    // Right to left, so that the search field fills the space before the version.
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(cheatbox::VERSION).small().weak());
+                        let response = ui.add(
+                            TextEdit::singleline(&mut self.search)
+                                .hint_text(SEARCH_HINT)
+                                .desired_width(f32::INFINITY),
+                        );
+                        if response.changed() {
+                            self.query = Query::new(&self.search);
+                            self.selected = 0;
+                            self.refresh();
+                            self.scroll_to_selected = true;
+                        }
+                        if std::mem::take(&mut self.focus_search) {
+                            response.request_focus();
+                        }
+                    });
                 });
             });
 

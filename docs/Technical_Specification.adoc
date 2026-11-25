@@ -70,6 +70,7 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
   Only the list of the current platform is used: `detect.windows` on Windows, `detect.kde` on Linux.
   Names are compared case-insensitively.
 * The active context is shown as a chip in front of the search field.
+* The version of Cheatbox is shown in a muted style after the search field.
 * `Backspace` in an empty search field removes the context filter.
 
 *Keys*:
@@ -313,6 +314,10 @@ The command returns without waiting for the answer.
 
 |`cheatbox --help`
 |Shows the usage.
+
+|`cheatbox --version`
+|Shows the version, for example `cheatbox 0.1.0`; `-V` is short for it.
+Like `--help`, it neither starts nor contacts an instance.
 |===
 
 Cheatbox is resident on Windows and on KDE with the KWin script loaded.
