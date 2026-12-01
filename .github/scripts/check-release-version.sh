@@ -8,7 +8,7 @@
 # Usage: check-release-version.sh [OPTIONS]
 #        Use -h or --help for detailed usage
 #
-# Version: 1.0.0
+# Version: 1.0.1
 # Author: Mathias Koch
 # Date: 2026-12-01
 
@@ -16,7 +16,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 readonly SCRIPT_NAME="check-release-version.sh"
-readonly SCRIPT_VERSION="1.0.0"
+readonly SCRIPT_VERSION="1.0.1"
 
 show_help() {
     cat <<EOF
@@ -98,10 +98,12 @@ version="$(first_version "$(tr -d '\r' <Cargo.toml)")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || error "Cargo.toml version is not X.Y.Z: '$version'"
 tag="v$version"
 
-lock_version="$(tr -d '\r' <Cargo.lock | awk '
+# awk reads the file itself: exiting early in a pipe would break the writer.
+lock_version="$(awk '
+    { sub(/\r$/, "") }
     /^\[\[package\]\]$/ { in_cheatbox = 0 }
     /^name = "cheatbox"$/ { in_cheatbox = 1; next }
-    in_cheatbox && /^version = / { gsub(/^version = "|"$/, ""); print; exit }')"
+    in_cheatbox && /^version = / { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)"
 [[ "$lock_version" == "$version" ]] ||
     error "Cargo.lock has cheatbox version '$lock_version', Cargo.toml has $version; build once to update it"
 
