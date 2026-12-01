@@ -104,14 +104,14 @@ Without a local Rust toolchain, build the executable elsewhere, for example in a
 
 On Windows the file must be an `.exe`; Windows paths such as `C:\Tools\cheatbox.exe` are accepted.
 
-On Windows, prefer the MSVC executable that GitHub Actions builds for each release; it needs no sign-in to download:
+On Windows, prefer the MSVC executable that GitHub Actions builds.
+The repository is private, so download it in the browser while signed in to GitHub: `cheatbox.exe` and `cheatbox.exe.sha256` from the latest release, or for a build of `main` without a release, the artifact `cheatbox-windows-x64` (a ZIP with both files) from the run of the Windows workflow.
+Then check and install it from the download folder:
 
 ```sh
-curl -fLo "$TEMP/cheatbox.exe" https://github.com/MathiasCodes/cheatbox-rust/releases/latest/download/cheatbox.exe
-./publish.sh --binary "$TEMP/cheatbox.exe"
+(cd ~/Downloads && sha256sum -c cheatbox.exe.sha256)
+./publish.sh --binary ~/Downloads/cheatbox.exe
 ```
-
-Each release also has `cheatbox.exe.sha256`; builds of `main` without a release are available as workflow artifacts.
 
 ## Migration from the YAML format
 
