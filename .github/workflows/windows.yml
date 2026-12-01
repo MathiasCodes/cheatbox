@@ -1,10 +1,9 @@
-# Checks and builds Cheatbox natively on Windows with the MSVC toolchain and
-# uploads the executable as an artifact. Releases: windows-release.yml.
+# Started by hand: checks and builds Cheatbox natively on Windows with the
+# MSVC toolchain and uploads the executable as an artifact.
+# Releases: windows-release.yml.
 name: Windows
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

@@ -105,7 +105,7 @@ Without a local Rust toolchain, build the executable elsewhere, for example in a
 On Windows the file must be an `.exe`; Windows paths such as `C:\Tools\cheatbox.exe` are accepted.
 
 On Windows, prefer the MSVC executable that GitHub Actions builds.
-The repository is private, so download it in the browser while signed in to GitHub: `cheatbox.exe` and `cheatbox.exe.sha256` from the latest release, or for a build of `main` without a release, the artifact `cheatbox-windows-x64` (a ZIP with both files) from the run of the Windows workflow.
+The repository is private, so download it in the browser while signed in to GitHub: `cheatbox.exe` and `cheatbox.exe.sha256` from the latest release, or for a build of `main` without a release, the artifact `cheatbox-windows-x64` (a ZIP with both files) from a run of the workflow "Windows", which you start by hand under Actions.
 Then check and install it from the download folder:
 
 ```sh

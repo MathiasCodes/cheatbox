@@ -681,7 +681,8 @@ One clipboard object is kept for the lifetime of the process.
 * Windows executables for manual testing are cross-compiled with the GNU target.
   `build.rs` embeds `resources/cheatbox.ico` and the product name with the MinGW-w64 resource compiler.
 * The GitHub Actions workflow `.github/workflows/windows.yml` runs the checks natively on Windows and builds the executable with the MSVC target, which `build.rs` serves with the Windows SDK resource compiler.
-  It runs on every push to `main`, checks out with LF line endings, verifies that `cheatbox.exe --version` reports the version from `Cargo.toml` and uploads the executable with its SHA-256 checksum as an artifact.
+  It is started by hand, so that pushes cost no runner minutes; Windows-specific failures therefore show at the latest in the release workflow.
+  It checks out with LF line endings, verifies that `cheatbox.exe --version` reports the version from `Cargo.toml` and uploads the executable with its SHA-256 checksum as an artifact.
 * Releases are made by starting the workflow `.github/workflows/windows-release.yml` by hand on the default branch.
   `.github/scripts/check-release-version.sh` requires a version `X.Y.Z` in `Cargo.toml` that matches `Cargo.lock`, has no tag `v<version>` or release yet and is higher than the highest existing tag `vX.Y.Z`.
   The workflow then checks and builds like the Windows workflow, creates the tag at the built commit through the GitHub API without ever moving an existing tag (`reserve-release-tag.sh`), and publishes a GitHub release with the executable and its checksum.
