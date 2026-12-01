@@ -3,7 +3,7 @@
 set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly SCRIPT_VERSION=1.1.0
+readonly SCRIPT_VERSION=1.1.1
 readonly APP_ID=io.github.cheatbox.Cheatbox
 readonly ICON_SOURCE=resources/cheatbox.svg
 readonly COLOR_RESET='\033[0m'
@@ -67,7 +67,8 @@ case "$OSTYPE" in
         platform=linux
         verbose 'Platform: Linux'
         ;;
-    msys*)
+    # Git Bash reports msys, but cygwin since Git for Windows ships bash 5.3.
+    msys*|cygwin*)
         [[ -n "${USERPROFILE:-}" ]] || fail 'USERPROFILE is not set'
         command -v cygpath >/dev/null 2>&1 || fail 'cygpath is required in Git Bash'
         profile="$(cygpath -u "$USERPROFILE")" || fail 'could not convert USERPROFILE with cygpath'
