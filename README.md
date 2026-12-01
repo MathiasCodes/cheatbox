@@ -104,6 +104,15 @@ Without a local Rust toolchain, build the executable elsewhere, for example in a
 
 On Windows the file must be an `.exe`; Windows paths such as `C:\Tools\cheatbox.exe` are accepted.
 
+On Windows, prefer the MSVC executable that GitHub Actions builds for each release; it needs no sign-in to download:
+
+```sh
+curl -fLo "$TEMP/cheatbox.exe" https://github.com/MathiasCodes/cheatbox-rust/releases/latest/download/cheatbox.exe
+./publish.sh --binary "$TEMP/cheatbox.exe"
+```
+
+Each release also has `cheatbox.exe.sha256`; builds of `main` without a release are available as workflow artifacts.
+
 ## Migration from the YAML format
 
 The earlier Go/Wails version stored one YAML file per entry in `Commands/` and `Shortcuts/`.

@@ -680,6 +680,10 @@ One clipboard object is kept for the lifetime of the process.
 * There is no local Rust toolchain on the development machine; building, testing, linting and formatting run in a Docker container.
 * Windows executables for manual testing are cross-compiled with the GNU target.
   `build.rs` embeds `resources/cheatbox.ico` and the product name with the MinGW-w64 resource compiler.
+* The GitHub Actions workflow `.github/workflows/windows.yml` runs the checks natively on Windows and builds the executable with the MSVC target, which `build.rs` serves with the Windows SDK resource compiler.
+  It checks out with LF line endings, verifies that `cheatbox.exe --version` reports the version from `Cargo.toml` and uploads the executable with its SHA-256 checksum as an artifact.
+  A tag `v<version>` that matches `Cargo.toml` also publishes both files as a GitHub release.
+  These executables are meant for installation: Microsoft Defender has reported the unsigned GNU build as malware (`Trojan:Win32/Cloxer`), presumably a false positive.
 * `resources/cheatbox.svg` is the source of the icon; `tools/render-icon.sh` renders it into `resources/cheatbox.ico` (bitmaps up to 64 px, which the windows use, and a 256 px PNG) and runs in the container with the packages `librsvg2-bin` and `icoutils`.
 * The KDE integration is tested manually on Arch Linux with KDE Plasma 6.
 
