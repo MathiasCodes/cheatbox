@@ -113,6 +113,15 @@ Then check and install it from the download folder:
 ./publish.sh --binary ~/Downloads/cheatbox.exe
 ```
 
+### Release
+
+1. Increase `version` in `Cargo.toml` and build once, so that `Cargo.lock` takes over the new version.
+2. Commit and push to `main`.
+3. On GitHub, under Actions, run the workflow "Windows release" on `main`.
+
+The workflow refuses a version that is not higher than the last release, checks and builds Cheatbox, creates the tag `v<version>` and publishes the release with `cheatbox.exe` and `cheatbox.exe.sha256`.
+Do not create `v*` tags by hand.
+
 ## Migration from the YAML format
 
 The earlier Go/Wails version stored one YAML file per entry in `Commands/` and `Shortcuts/`.

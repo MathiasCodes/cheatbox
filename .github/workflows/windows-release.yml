@@ -1,0 +1,132 @@
+# Started by hand on the default branch: checks that the version in Cargo.toml
+# is new and higher than the last release, checks and builds Cheatbox with
+# MSVC, then creates the tag v<version> at the built commit and a GitHub
+# release with the executable.
+name: Windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validate_ref:
+    name: Require default branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject other branches
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::Run this workflow from the default branch ($DEFAULT_BRANCH)."
+            exit 1
+          fi
+
+  build:
+    name: Check and build Windows x64
+    needs: validate_ref
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      tag: ${{ steps.validate.outputs.tag }}
+    steps:
+      # Check out with LF line endings, as in the repository and the Linux builds.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Check release version
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/check-release-version.sh
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+          rustc --version --verbose
+
+      - name: Check
+        run: ./check.sh
+
+      - name: Build
+        run: cargo build --release --locked --bin cheatbox
+
+      - name: Verify version
+        env:
+          EXPECTED: cheatbox ${{ steps.validate.outputs.version }}
+        run: |
+          version="$(./target/release/cheatbox.exe --version)"
+          echo "$version"
+          [[ "$version" = "$EXPECTED" ]] || { echo "::error::expected $EXPECTED"; exit 1; }
+
+      - name: Collect executable
+        run: |
+          mkdir dist
+          cp target/release/cheatbox.exe dist/
+          (cd dist && sha256sum cheatbox.exe > cheatbox.exe.sha256)
+          cat dist/cheatbox.exe.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cheatbox-windows-x64-release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Repeat version check
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash .github/scripts/check-release-version.sh
+          [[ "$(sed -n 's/^tag=//p' "$GITHUB_OUTPUT")" = "${{ needs.build.outputs.tag }}" ]] ||
+            { echo "::error::version changed since the build"; exit 1; }
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cheatbox-windows-x64-release
+          path: dist
+
+      - name: Reserve tag at the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/reserve-release-tag.sh "${{ steps.validate.outputs.tag }}" "$GITHUB_SHA"
+
+      - name: Publish release at the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          if ! gh release create "$TAG" dist/cheatbox.exe dist/cheatbox.exe.sha256 \
+            --verify-tag --title "Cheatbox $VERSION" --generate-notes; then
+            echo "::error::Publishing failed after creating $TAG at $GITHUB_SHA; the tag was left in place and needs manual clean-up."
+            exit 1
+          fi

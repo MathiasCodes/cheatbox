@@ -40,5 +40,6 @@ Read it before changing behaviour, and update it in the same change when behavio
 - `./check.sh` must pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
   Clippy with `-D warnings` must also pass for `--target x86_64-pc-windows-gnu`, because most of `platform::windows` is not compiled on Linux.
 - There is no local Rust toolchain on the author's machine; builds and checks run in a Docker container.
-- `.github/workflows/windows.yml` runs `./check.sh` natively on Windows (MSVC) and builds the executable to install; a tag `v<version>` matching `Cargo.toml` publishes a release.
+- `.github/workflows/windows.yml` runs `./check.sh` natively on Windows (MSVC) and builds the executable to install.
+  Releases come only from `windows-release.yml`, started by hand; it creates the tag itself, so never push `v*` tags.
   Pin actions to a commit SHA with the version as a comment.
