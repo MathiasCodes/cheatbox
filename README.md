@@ -96,6 +96,14 @@ On Linux or Windows in Git Bash, install a native release build with Bash, Rust 
 
 Run `./publish.sh --help` for all options. The script builds only `cheatbox` with the locked dependencies in its own repository, then installs it at `~/.local/bin/cheatbox` on Linux or `%USERPROFILE%\AppData\Local\bin\cheatbox.exe` on Windows (Git Bash requires `cygpath`). Ensure that directory is on your `PATH`. The script refuses an existing symlink at the destination and stages the new executable there before replacing the old one; if replacement is blocked on Windows, close Cheatbox and retry. On Linux it also installs the desktop entries and the icon below `~/.local/share`, so that KDE shows Cheatbox's windows with their icon and name. Restart any running Cheatbox after installation. Configuration and data directories are unchanged.
 
+Without a local Rust toolchain, build the executable elsewhere, for example in a Docker container, and install it with `--binary`; the script then neither needs nor runs `cargo`:
+
+```sh
+./publish.sh --binary target/docker-windows/release/cheatbox.exe
+```
+
+On Windows the file must be an `.exe`; Windows paths such as `C:\Tools\cheatbox.exe` are accepted.
+
 ## Migration from the YAML format
 
 The earlier Go/Wails version stored one YAML file per entry in `Commands/` and `Shortcuts/`.

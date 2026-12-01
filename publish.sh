@@ -3,7 +3,7 @@
 set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly SCRIPT_VERSION=1.1.1
+readonly SCRIPT_VERSION=1.2.0
 readonly APP_ID=io.github.cheatbox.Cheatbox
 readonly ICON_SOURCE=resources/cheatbox.svg
 readonly COLOR_RESET='\033[0m'
@@ -14,6 +14,7 @@ readonly COLOR_BLUE='\033[0;34m'
 force=0
 dry_run=0
 verbose_output=0
+prebuilt=''
 
 info() { printf "${COLOR_BLUE}•${COLOR_RESET} %s\n" "$*"; }
 success() { printf "${COLOR_GREEN}✓${COLOR_RESET} %s\n" "$*"; }
@@ -32,29 +33,44 @@ Build cheatbox in release mode and deploy to a platform-specific location:
     ~/.local/share/applications and the icon in ~/.local/share/icons
 
 Options:
-  -h, --help       Show this help message and exit
-  -v, --verbose    Enable verbose output (including build output)
-  -n, --dry-run    Show what would be done without executing
-  -f, --force      Skip confirmation prompts
-  -V, --version    Show version and exit
+  -h, --help         Show this help message and exit
+  -v, --verbose      Enable verbose output (including build output)
+  -n, --dry-run      Show what would be done without executing
+  -f, --force        Skip confirmation prompts
+  -b, --binary FILE  Deploy FILE instead of building; needs no Rust toolchain
+  -V, --version      Show version and exit
 
 Examples:
   ./publish.sh                  # Build and deploy with confirmation
   ./publish.sh --verbose        # Build with detailed output
   ./publish.sh --dry-run        # Preview actions without executing
   ./publish.sh --force          # Deploy without confirmation
+  ./publish.sh --binary target/docker-windows/release/cheatbox.exe
+                                # Deploy an executable built elsewhere
 EOF
 }
 
-for arg in "$@"; do
-    case "$arg" in
+usage_error() {
+    error "$*"
+    printf "Try './publish.sh --help' for more information.\n" >&2
+    exit 2
+}
+
+while (( $# )); do
+    case "$1" in
         -h|--help) usage; exit 0 ;;
         -V|--version) printf 'publish.sh version %s\n' "$SCRIPT_VERSION"; exit 0 ;;
         -n|--dry-run) dry_run=1 ;;
         -f|--force) force=1 ;;
         -v|--verbose) verbose_output=1 ;;
-        *) error "Unknown option: $arg"; printf "Try './publish.sh --help' for more information.\n" >&2; exit 2 ;;
+        -b|--binary)
+            (( $# > 1 )) && [[ -n "$2" ]] || usage_error "$1 requires a file"
+            prebuilt="$2"
+            shift
+            ;;
+        *) usage_error "Unknown option: $1" ;;
     esac
+    shift
 done
 
 printf 'Cheatbox Publisher\n==================\n\n'
@@ -83,14 +99,24 @@ esac
 success "Platform detected: $platform"
 
 verbose 'Checking requirements...'
-command -v cargo >/dev/null 2>&1 || fail 'cargo is required (install Rust and Cargo)'
-command -v rustc >/dev/null 2>&1 || fail 'rustc is required (install Rust and Cargo)'
+if [[ -n "$prebuilt" ]]; then
+    # Accept Windows paths such as C:\Tools\cheatbox.exe as well.
+    if [[ "$platform" = windows ]]; then
+        prebuilt="$(cygpath -u "$prebuilt")" || fail "could not convert path with cygpath: $prebuilt"
+    fi
+    [[ -f "$prebuilt" && ! -L "$prebuilt" ]] || fail "not a regular file: $prebuilt"
+    [[ "$platform" != windows || "$prebuilt" = *.[eE][xX][eE] ]] || fail "not a Windows executable (.exe): $prebuilt"
+    source_binary="$prebuilt"
+else
+    command -v cargo >/dev/null 2>&1 || fail 'cargo is required (install Rust and Cargo, or use --binary)'
+    command -v rustc >/dev/null 2>&1 || fail 'rustc is required (install Rust and Cargo, or use --binary)'
+    # Cargo resolves a relative CARGO_TARGET_DIR from the repository root.
+    target_dir_build="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
+    [[ "$target_dir_build" = /* ]] || target_dir_build="$SCRIPT_DIR/$target_dir_build"
+    source_binary="$target_dir_build/release/$binary"
+fi
 success 'All requirements met'
 
-# Cargo resolves a relative CARGO_TARGET_DIR from the repository root.
-target_dir_build="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
-[[ "$target_dir_build" = /* ]] || target_dir_build="$SCRIPT_DIR/$target_dir_build"
-source_binary="$target_dir_build/release/$binary"
 destination="$target_dir/$binary"
 target_display="$target_dir"
 if [[ "$platform" = windows ]]; then
@@ -100,7 +126,11 @@ fi
 
 if (( ! force && ! dry_run )); then
     printf '\n'
-    warning "This will build and deploy cheatbox to $target_display"
+    if [[ -n "$prebuilt" ]]; then
+        warning "This will deploy $prebuilt to $target_display"
+    else
+        warning "This will build and deploy cheatbox to $target_display"
+    fi
     # A single key suffices; Enter accepts, n/N cancels, and EOF never installs.
     printf 'Continue? (Y/n) '
     if ! IFS= read -r -n 1 answer; then
@@ -116,20 +146,24 @@ if (( ! force && ! dry_run )); then
 fi
 
 printf '\n'
-info 'Building release binary...'
-if (( dry_run )); then
-    printf 'Would execute: cargo build --release --locked --bin cheatbox\n'
+if [[ -n "$prebuilt" ]]; then
+    info "Using prebuilt binary: $prebuilt"
 else
-    [[ ! -L "$destination" ]] || fail "refusing to replace symlink: $destination"
-    cd -- "$SCRIPT_DIR"
-    verbose "Building in $SCRIPT_DIR"
-    if (( verbose_output )); then
-        cargo build --release --locked --bin cheatbox
+    info 'Building release binary...'
+    if (( dry_run )); then
+        printf 'Would execute: cargo build --release --locked --bin cheatbox\n'
     else
-        cargo build --release --locked --bin cheatbox --quiet
+        [[ ! -L "$destination" ]] || fail "refusing to replace symlink: $destination"
+        cd -- "$SCRIPT_DIR"
+        verbose "Building in $SCRIPT_DIR"
+        if (( verbose_output )); then
+            cargo build --release --locked --bin cheatbox
+        else
+            cargo build --release --locked --bin cheatbox --quiet
+        fi
+        [[ -f "$source_binary" ]] || fail "build did not produce $source_binary"
+        success 'Build completed'
     fi
-    [[ -f "$source_binary" ]] || fail "build did not produce $source_binary"
-    success 'Build completed'
 fi
 
 info "Deploying to ${target_display}..."
