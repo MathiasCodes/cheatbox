@@ -740,8 +740,6 @@ The following points of the KDE integration are implemented but not yet verified
 
 Accepted KDE residual risk: a temporary regression test reproduced an event ordering in which KWin reports the popup active after a repeated Meta+Y, but a delayed winit `Focused(false)` arrives afterwards. The popup then remains visible while its repaint gate stays closed, so its contents may stop updating until another focus event. This was not observed in the manual KDE tests. Reopening the gate solely from the earlier KWin report could instead present a genuinely minimised Wayland surface before a later focus-loss report arrives. No speculative fix is included; investigate if this symptom occurs in practice.
 
-The show-only `Win+Y` behaviour and removal of `cheatbox toggle` have not yet been manually verified on Windows. The Windows target is not installed in the Linux build environment, so the Windows-specific code has not passed a target build or target Clippy check here. This is an accepted residual risk for this development; the Windows test will follow after the development is completed.
-
 == Migration from the Go/Wails format
 
 The Go/Wails implementation stores one YAML file per entry in `Commands/` and `Shortcuts/`.
