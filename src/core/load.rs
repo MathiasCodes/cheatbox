@@ -149,9 +149,17 @@ fn load_file(path: &Path) -> Result<(Environment, usize), Vec<LoadError>> {
 struct EnvironmentSpans {
     name: Spanned<String>,
     #[serde(default)]
+    detect: DetectSpans,
+    #[serde(default)]
     shortcuts: Vec<EntrySpans>,
     #[serde(default)]
     commands: Vec<EntrySpans>,
+}
+
+#[derive(Default, Deserialize)]
+struct DetectSpans {
+    #[serde(default)]
+    title: Vec<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -177,6 +185,14 @@ fn parse_environment(path: &Path, content: &str) -> Result<(Environment, usize),
             Some(spans.name.span()),
             "environment name must not be empty".to_string(),
         ));
+    }
+    for span in &spans.detect.title {
+        if span.get_ref().trim().is_empty() {
+            errors.push(error(
+                Some(span.span()),
+                "title pattern must not be empty".to_string(),
+            ));
+        }
     }
     for (shortcut, span) in environment.shortcuts.iter().zip(&spans.shortcuts) {
         if shortcut.name.trim().is_empty() {
@@ -387,6 +403,24 @@ os = "windows"
         let result = load(&dir);
         let lines: Vec<Option<usize>> = result.errors.iter().map(|e| e.line).collect();
         assert_eq!(lines, [Some(1), Some(4)]);
+    }
+
+    #[test]
+    fn empty_title_patterns_are_reported() {
+        let content = "name = \"yazi\"\n\n[detect]\ntitle = [\n  \"Yazi: *\",\n  \"\",\n]\n";
+        let dir = data_dir(&[("test.toml", content)]);
+        let result = load(&dir);
+        let lines: Vec<Option<usize>> = result.errors.iter().map(|e| e.line).collect();
+        assert_eq!(lines, [Some(6)]);
+    }
+
+    #[test]
+    fn title_patterns_are_loaded() {
+        let content = "name = \"yazi\"\n\n[detect]\ntitle = [\"Yazi: *\"]\n";
+        let dir = data_dir(&[("test.toml", content)]);
+        let result = load(&dir);
+        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        assert_eq!(result.environments[0].detect.title, ["Yazi: *"]);
     }
 
     #[test]

@@ -14,7 +14,7 @@ pub use config::Config;
 pub use files::file_name_for_environment;
 pub use keys::{Combination, KeyError, KeySpec, Modifier, Sequence, canonical_key, normalise_keys};
 pub use load::{DataDirError, LoadError, LoadResult, load_dir};
-pub use model::{Command, Detect, Environment, Os, Shortcut};
+pub use model::{Command, Detect, Environment, Foreground, Os, Shortcut, context_of};
 pub use search::{Field, Query, Searcher, command_fields, rank, shortcut_fields};
 pub use write::{
     EntryKind, EntryLocation, EntryValues, Target, WriteError, create_environment, delete_entry,

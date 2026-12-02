@@ -75,13 +75,15 @@ function reportFocus(active, epoch) {
 // the popup before notifying Cheatbox. It must not redraw while minimised.
 function show(popup, epoch) {
     const active = workspace.activeWindow;
-    const resourceClass = active && active !== popup ? String(active.resourceClass) : "";
+    const other = active && active !== popup;
+    const resourceClass = other ? String(active.resourceClass) : "";
+    const caption = other ? String(active.caption) : "";
     popup.minimized = false;
     prepare(popup);
     placeUnderCursor(popup);
     workspace.activeWindow = popup;
     const serial = reportFocus(true, epoch);
-    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Activate", resourceClass, serial, epoch);
+    callDBus(SERVICE, OBJECT_PATH, INTERFACE, "Activate", resourceClass, caption, serial, epoch);
 }
 
 // Only the newest shortcut may complete a pending prepare, and a snapshot must

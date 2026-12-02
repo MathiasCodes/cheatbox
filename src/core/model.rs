@@ -31,7 +31,7 @@ impl Os {
     }
 }
 
-/// Applications that select an environment as context.
+/// Applications and window titles that select an environment as context.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Detect {
@@ -41,6 +41,19 @@ pub struct Detect {
     /// Window resource classes on KDE, for example `firefox`.
     #[serde(default)]
     pub kde: Vec<String>,
+    /// Window title patterns on all platforms, for example `Yazi: *`.
+    #[serde(default)]
+    pub title: Vec<String>,
+}
+
+/// The window that was in the foreground before the popup was shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Foreground {
+    /// The process image name on Windows, for example `Code.exe`, the window
+    /// resource class on KDE, for example `code`; empty if unknown.
+    pub application: String,
+    /// The window title; empty if unknown.
+    pub title: String,
 }
 
 /// An environment, read from one data file.
@@ -123,6 +136,61 @@ impl Environment {
         let application = application.to_lowercase();
         names.iter().any(|name| name.to_lowercase() == application)
     }
+
+    /// Whether a `detect.title` pattern matches `title`.
+    pub fn detects_title(&self, title: &str) -> bool {
+        self.detect
+            .title
+            .iter()
+            .any(|pattern| title_matches(pattern, title))
+    }
+}
+
+/// Index of the environment that `foreground` selects as context: the first whose
+/// title patterns match the title, else the first that names the application.
+pub fn context_of(environments: &[Environment], os: Os, foreground: &Foreground) -> Option<usize> {
+    let by_title = || {
+        environments
+            .iter()
+            .position(|environment| environment.detects_title(&foreground.title))
+    };
+    let by_application = || {
+        environments
+            .iter()
+            .position(|environment| environment.detects(os, &foreground.application))
+    };
+    let title = (!foreground.title.is_empty()).then(by_title).flatten();
+    title.or_else(|| {
+        (!foreground.application.is_empty())
+            .then(by_application)
+            .flatten()
+    })
+}
+
+/// Whether `pattern` matches the whole of `title`, ignoring case; `*` stands for
+/// any number of characters, including none.
+fn title_matches(pattern: &str, title: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let title: Vec<char> = title.to_lowercase().chars().collect();
+    // Greedy matching that backtracks only to the most recent `*`.
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < title.len() {
+        if p < pattern.len() && pattern[p] == '*' {
+            star = Some((p, t));
+            p += 1;
+        } else if p < pattern.len() && pattern[p] == title[t] {
+            p += 1;
+            t += 1;
+        } else if let Some((star_p, star_t)) = star {
+            p = star_p + 1;
+            t = star_t + 1;
+            star = Some((star_p, t));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == '*')
 }
 
 impl Shortcut {
@@ -198,6 +266,7 @@ mod tests {
             detect: Detect {
                 windows: vec!["Code.exe".to_string()],
                 kde: vec!["code".to_string()],
+                ..Detect::default()
             },
             ..environment(None)
         };
@@ -212,13 +281,79 @@ mod tests {
         let env = Environment {
             detect: Detect {
                 windows: vec!["firefox".to_string()],
-                kde: Vec::new(),
+                ..Detect::default()
             },
             ..environment(None)
         };
         assert!(env.detects(Os::Windows, "Firefox"));
         assert!(!env.detects(Os::Linux, "firefox"));
         assert!(!environment(None).detects(Os::Linux, ""));
+    }
+
+    #[test]
+    fn title_pattern_matches_whole_title_ignoring_case() {
+        assert!(title_matches("Yazi: *", "yazi: ~/Downloads"));
+        assert!(title_matches("Yazi: *", "Yazi: "));
+        assert!(!title_matches("Yazi: *", "nvim - Yazi: ~"));
+        assert!(title_matches("* - Lazygit", "cheatbox-rust - Lazygit"));
+        assert!(!title_matches("* - Lazygit", "cheatbox-rust - Lazygit <2>"));
+        assert!(title_matches("Sinota", "SINOTA"));
+        assert!(!title_matches("Sinota", "Sinota 2"));
+    }
+
+    #[test]
+    fn title_pattern_backtracks_over_stars() {
+        assert!(title_matches("*a*b", "xaxab"));
+        assert!(title_matches("a**b", "ab"));
+        assert!(title_matches("*", ""));
+        assert!(!title_matches("*a*b", "xaxa"));
+        assert!(title_matches("* - Ä*", "x - äb"));
+    }
+
+    fn detecting(name: &str, kde: &[&str], title: &[&str]) -> Environment {
+        Environment {
+            name: name.to_string(),
+            detect: Detect {
+                kde: kde.iter().map(ToString::to_string).collect(),
+                title: title.iter().map(ToString::to_string).collect(),
+                ..Detect::default()
+            },
+            ..Environment::default()
+        }
+    }
+
+    fn foreground(application: &str, title: &str) -> Foreground {
+        Foreground {
+            application: application.to_string(),
+            title: title.to_string(),
+        }
+    }
+
+    #[test]
+    fn context_prefers_title_over_application() {
+        let environments = [
+            detecting("Kitty", &["kitty"], &[]),
+            detecting("yazi", &[], &["Yazi: *"]),
+        ];
+        let context = |application, title| {
+            context_of(&environments, Os::Linux, &foreground(application, title))
+        };
+        assert_eq!(context("kitty", "Yazi: ~"), Some(1));
+        assert_eq!(context("kitty", "~/src"), Some(0));
+        assert_eq!(context("", "Yazi: ~"), Some(1));
+        assert_eq!(context("firefox", "Mozilla Firefox"), None);
+        assert_eq!(context("", ""), None);
+    }
+
+    #[test]
+    fn context_takes_the_first_matching_environment() {
+        let environments = [
+            detecting("First", &["kitty"], &["* - Lazygit"]),
+            detecting("Second", &["kitty"], &["*"]),
+        ];
+        let context = |title| context_of(&environments, Os::Linux, &foreground("kitty", title));
+        assert_eq!(context("repo - Lazygit"), Some(0));
+        assert_eq!(context("other"), Some(1));
     }
 
     #[test]

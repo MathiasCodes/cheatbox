@@ -19,6 +19,8 @@ use generic as imp;
 #[cfg(target_os = "linux")]
 use linux as imp;
 
+use cheatbox::core::Foreground;
+
 #[cfg(target_os = "linux")]
 pub use imp::APP_ID;
 #[cfg(target_os = "linux")]
@@ -74,11 +76,10 @@ pub enum PlatformEvent {
     PrepareShow {
         reply: futures_channel::oneshot::Sender<(i32, bool)>,
     },
-    /// The popup was shown. `context` identifies the application that was in the
-    /// foreground before: the process image name on Windows, for example `Code.exe`,
-    /// the window resource class on KDE, for example `code`.
+    /// The popup was shown. `context` is the window that was in the foreground
+    /// before; `None` if there was none or it is unknown.
     Activated {
-        context: Option<String>,
+        context: Option<Foreground>,
         /// KWin's sequence number shared with the preceding PopupFocus(true).
         /// Other platforms do not send one.
         serial: Option<i32>,

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use cheatbox::core::Foreground;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -25,11 +26,10 @@ const FOCUS_LOSS_DELAY: Duration = Duration::from_millis(200);
 pub enum UserEvent {
     /// egui asks for a repaint of `window` after `delay`.
     Repaint { window: WindowId, delay: Duration },
-    /// The popup was shown; `context` identifies the application that was in the
-    /// foreground before (the process image name on Windows, the window resource
-    /// class on KDE).
+    /// The popup was shown; `context` is the window that was in the foreground
+    /// before.
     Activate {
-        context: Option<String>,
+        context: Option<Foreground>,
         serial: Option<i32>,
         epoch: i32,
     },
@@ -758,7 +758,7 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 self.focus_loss.activated(serial);
-                self.popup.activate(context.as_deref());
+                self.popup.activate(context.as_ref());
                 #[cfg(target_os = "linux")]
                 platform::linux_set_visibility(event_epoch, true);
                 self.request_popup_redraw();

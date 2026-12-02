@@ -29,9 +29,9 @@ use ::windows::Win32::System::Threading::{
 };
 use ::windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use ::windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, ShowWindow,
+    AllowSetForegroundWindow, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
 };
 use ::windows::core::{HSTRING, PWSTR};
 
@@ -100,6 +100,15 @@ pub fn show_window(window: isize, visible: bool) {
 pub fn set_foreground(window: isize) -> bool {
     // SAFETY: an invalid handle only makes the call fail.
     unsafe { SetForegroundWindow(hwnd(window)) }.as_bool()
+}
+
+/// Title of `window`; empty if it has none or cannot be read.
+pub fn window_title(window: isize) -> String {
+    let mut buffer = [0u16; 512];
+    // SAFETY: the buffer outlives the call; its length is passed implicitly.
+    let length = unsafe { GetWindowTextW(hwnd(window), &mut buffer) };
+    let length = usize::try_from(length).unwrap_or(0).min(buffer.len());
+    String::from_utf16_lossy(&buffer[..length])
 }
 
 /// Image file name (for example `Code.exe`) of the process owning `window`.

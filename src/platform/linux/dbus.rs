@@ -8,6 +8,7 @@
 use std::sync::mpsc;
 use std::thread;
 
+use cheatbox::core::Foreground;
 use futures_channel::oneshot;
 use zbus::Connection;
 
@@ -36,10 +37,14 @@ impl Service {
         prepare_show_with(|reply| SHARED.notify(PlatformEvent::PrepareShow { reply })).await
     }
 
-    /// The KWin script shows the popup; `resource_class` is that of the window
-    /// that was active before, empty if there was none.
-    fn activate(&self, resource_class: String, serial: i32, epoch: i32) {
-        let context = Some(resource_class).filter(|class| !class.is_empty());
+    /// The KWin script shows the popup; `resource_class` and `caption` are those
+    /// of the window that was active before, empty if there was none.
+    fn activate(&self, resource_class: String, caption: String, serial: i32, epoch: i32) {
+        let context = Some(Foreground {
+            application: resource_class,
+            title: caption,
+        })
+        .filter(|context| !context.application.is_empty() || !context.title.is_empty());
         SHARED.notify(PlatformEvent::Activated {
             context,
             serial: Some(serial),

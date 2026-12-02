@@ -156,13 +156,15 @@ mod tests {
             .expect("show body");
         let position = |line: &str| show.find(line).unwrap_or_else(|| panic!("missing {line}"));
         assert!(position("const resourceClass =") < position("popup.minimized = false;"));
+        assert!(position("const caption =") < position("popup.minimized = false;"));
         assert!(position("popup.minimized = false;") < position("workspace.activeWindow = popup;"));
         assert!(
-            position("workspace.activeWindow = popup;") < position("\"Activate\", resourceClass")
+            position("workspace.activeWindow = popup;")
+                < position("\"Activate\", resourceClass, caption")
         );
         assert!(show.contains("reportFocus(true, epoch);"));
         assert!(text.contains("\"PopupFocus\", active, serial, epoch"));
-        assert!(show.contains("\"Activate\", resourceClass, serial, epoch"));
+        assert!(show.contains("\"Activate\", resourceClass, caption, serial, epoch"));
     }
 
     #[test]

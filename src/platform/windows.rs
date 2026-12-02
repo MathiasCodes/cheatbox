@@ -10,6 +10,7 @@ mod win32;
 
 use std::sync::Arc;
 
+use cheatbox::core::Foreground;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use winit::window::Window;
@@ -63,11 +64,10 @@ impl Shared {
         }
         let foreground = win32::foreground_window();
         let other = foreground != 0 && foreground != self.hwnd;
-        let context = if other {
-            win32::process_image_name(foreground).ok()
-        } else {
-            None
-        };
+        let context = other.then(|| Foreground {
+            application: win32::process_image_name(foreground).unwrap_or_default(),
+            title: win32::window_title(foreground),
+        });
         self.place_on_monitor_of(if other { foreground } else { self.hwnd });
         win32::show_window(self.hwnd, true);
         win32::set_foreground(self.hwnd);

@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use cheatbox::core::{
-    Config, DataDirError, EntryKind, Environment, KeySpec, LoadError, Os, Query, Searcher, load_dir,
+    Config, DataDirError, EntryKind, Environment, Foreground, KeySpec, LoadError, Os, Query,
+    Searcher, context_of, load_dir,
 };
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -163,15 +164,12 @@ impl Popup {
     }
 
     /// Prepares the popup after it was shown: reloads the data files, clears the
-    /// search and restricts the list to the environment that detects `context`.
-    pub fn activate(&mut self, context: Option<&str>) {
+    /// search and restricts the list to the environment that `context` selects.
+    pub fn activate(&mut self, context: Option<&Foreground>) {
         self.load();
         self.reset();
-        self.context = context.and_then(|application| {
-            self.environments
-                .iter()
-                .position(|environment| environment.detects(self.os, application))
-        });
+        self.context =
+            context.and_then(|foreground| context_of(&self.environments, self.os, foreground));
         self.refresh();
     }
 

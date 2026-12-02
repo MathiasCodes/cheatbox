@@ -214,6 +214,7 @@ impl PopupControl {
 mod tests {
     use super::*;
     use crate::ui::{ActivationDisposition, activation_disposition, handle_activation_disposition};
+    use cheatbox::core::Foreground;
     use std::sync::Arc;
     use std::sync::atomic::AtomicI32;
 
@@ -249,7 +250,10 @@ mod tests {
         // sends Activate(resourceClass, serial=1, epoch=0).
         physically_minimised = false;
         shared.notify(PlatformEvent::Activated {
-            context: Some("editor".into()),
+            context: Some(Foreground {
+                application: "editor".into(),
+                title: String::new(),
+            }),
             serial: Some(1),
             epoch: 0,
         });
@@ -272,7 +276,10 @@ mod tests {
 
         // Deliver and accept a newer show through the same Shared callback.
         shared.notify(PlatformEvent::Activated {
-            context: Some("new-editor".into()),
+            context: Some(Foreground {
+                application: "new-editor".into(),
+                title: String::new(),
+            }),
             serial: Some(2),
             epoch: ui_epoch,
         });
@@ -297,7 +304,10 @@ mod tests {
         // A newer UI-accepted show is visible; neither its older epoch nor an
         // old same-epoch serial may cause the compensation closure to minimise.
         shared.notify(PlatformEvent::Activated {
-            context: Some("other-editor".into()),
+            context: Some(Foreground {
+                application: "other-editor".into(),
+                title: String::new(),
+            }),
             serial: Some(1),
             epoch: 0,
         });
@@ -318,7 +328,10 @@ mod tests {
         assert!(!physically_minimised);
 
         shared.notify(PlatformEvent::Activated {
-            context: Some("old-context".into()),
+            context: Some(Foreground {
+                application: "old-context".into(),
+                title: String::new(),
+            }),
             serial: Some(1),
             epoch: ui_epoch,
         });
