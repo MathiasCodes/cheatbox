@@ -65,10 +65,13 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 
 *Context filter*:
 
-* When the popup opens, Cheatbox determines the application that was in the foreground: its process image name on Windows, its window resource class on KDE.
-* If an environment declares this application in its `detect` section, the list is restricted to that environment.
+* When the popup opens, Cheatbox determines the window that was in the foreground: its title, and its application: the process image name on Windows, the window resource class on KDE.
+* The list is restricted to the first environment, in the order of the data files, whose `detect.title` patterns match the title.
+  This detects tools that run inside a terminal, such as yazi, whose application is the terminal.
+* Without a title match, the list is restricted to the first environment that declares the application in its `detect` section.
   Only the list of the current platform is used: `detect.windows` on Windows, `detect.kde` on Linux.
   Names are compared case-insensitively.
+* There is at most one context.
 * The active context is shown as a chip in front of the search field.
 * The version of Cheatbox is shown in a muted style after the search field.
 * `Backspace` in an empty search field removes the context filter.
@@ -282,8 +285,8 @@ Windows, X11 and non-resident Wayland desktops retain their existing repaint beh
 |`PrepareShow() -> (i epoch, b hidden)`
 |Called asynchronously by the KWin script before every shortcut decision. The UI event loop replies with its current visibility epoch and hidden state; the D-Bus handler awaits a oneshot acknowledgement without blocking the UI or D-Bus runtime.
 
-|`Activate(s resource_class, i serial, i epoch)`
-|Called by the KWin script when it shows the popup; the resource class is that of the window that was active before, empty if there was none. The serial is shared with its `PopupFocus(true)` report and the epoch identifies the UI visibility generation.
+|`Activate(s resource_class, s caption, i serial, i epoch)`
+|Called by the KWin script when it shows the popup; resource class and caption (title) are those of the window that was active before, empty if there was none. The serial is shared with its `PopupFocus(true)` report and the epoch identifies the UI visibility generation.
 
 |`PopupFocus(b active, i serial, i epoch)`
 |KWin reports whether its active window is the unminimised popup, with a monotonically increasing sequence number and the UI visibility epoch so delayed messages cannot override newer decisions. Also called on an active shortcut without reactivating or resetting the popup.
@@ -330,7 +333,8 @@ On Linux the single instance still applies; a second `cheatbox show` brings the 
 * The hotkey is registered with `RegisterHotKey` through `global-hotkey`.
   The `hotkey` setting is read in the <<key-notation,key notation>> and must be a single combination; `AltGr` is not supported.
   An invalid or unavailable hotkey is shown in the error area of the popup.
-* The foreground application is determined with `GetForegroundWindow` and the process image name, for example `Code.exe`.
+* The foreground application is determined with `GetForegroundWindow` and the process image name, for example `Code.exe`; its title with `GetWindowTextW`.
+  In Windows Terminal, the title is that of the active tab.
 * The popup is shown with `ShowWindow` and `SetForegroundWindow` on the window handle and hidden with `ShowWindow`.
   The popup has keyboard focus 5 to 10 ms after the hotkey.
 * Before it is shown, the popup is centred on the work area of the monitor of the foreground window, in physical pixels.
@@ -362,7 +366,7 @@ Cheatbox loads it at start-up through the KWin D-Bus scripting interface; no ins
 * registers the global shortcut with `registerShortcut` under the name `Cheatbox Show Popup`, shown as "Cheatbox: show popup", with the default `Meta+Y`, so it can be changed in the KDE system settings;
 * on every shortcut, calls `PrepareShow` and waits asynchronously for the UI visibility epoch and hidden state before deciding what to do;
 * if Cheatbox reports hidden, restores the popup even when KWin still considers it active; otherwise leaves an already active popup unchanged (without resetting search or context), or activates a background popup;
-* when showing, captures the previously active resource class, restores and centres the popup, then reports `PopupFocus` and `Activate` with the same monotonically increasing KWin serial and UI visibility epoch;
+* when showing, captures resource class and caption of the previously active window, restores and centres the popup, then reports `PopupFocus` and `Activate` with the same monotonically increasing KWin serial and UI visibility epoch;
 * reports its active-window state on `windowActivated`; Cheatbox rejects focus and activation reports from an older hide epoch before applying them;
 * sets the Cheatbox window to stay above other windows and hides it from the task bar, the pager and the window switcher as soon as the window appears (`windowAdded`), because the window is usually mapped only after the script has been loaded;
 * minimises the window when it appears, so the resident instance starts hidden, unless the popup was asked for before the window existed;
@@ -495,6 +499,12 @@ keywords = ["settings"]
 |no
 |Window resource classes that select this environment as context on KDE.
 
+|`detect.title`
+|no
+|Patterns for window titles that select this environment as context, on all platforms.
+A pattern matches the whole title, ignoring case; `*` stands for any number of characters, including none.
+For example, `"Yazi: *"` matches the title `Yazi: ~/Downloads`.
+
 |`shortcuts`
 |no
 |List of keyboard shortcuts.
@@ -545,7 +555,7 @@ Entries that differ between operating systems exist once per operating system, e
 === Validation
 
 * Unknown fields are errors, so typing mistakes are not silently ignored.
-* Empty names and `keys` values that do not follow the <<key-notation,key notation>> are errors.
+* Empty names, empty `detect.title` patterns and `keys` values that do not follow the <<key-notation,key notation>> are errors.
 * Duplicate environment names are errors; names are compared case-insensitively.
   Files are read in file name order (case-insensitive), and the file read later is skipped.
 * A file with errors is skipped; all other files are loaded.
@@ -737,6 +747,7 @@ The following points of the KDE integration are implemented but not yet verified
 * Minimising the popup in `windowAdded` without it flashing up at start-up.
 * Whether KWin activates a newly created edit window, and where the focus goes when the popup is minimised while the edit window is open.
 * With KDE on X11, the popup is mapped only when it is shown for the first time (`set_visible`); whether the script then shows it as on Wayland is untested.
+* Whether `caption` contains the suffix KWin adds to windows with the same title, such as `<2>`; a pattern ending in a fixed text, such as `"* - Lazygit"`, would then not match.
 
 Accepted KDE residual risk: a temporary regression test reproduced an event ordering in which KWin reports the popup active after a repeated Meta+Y, but a delayed winit `Focused(false)` arrives afterwards. The popup then remains visible while its repaint gate stays closed, so its contents may stop updating until another focus event. This was not observed in the manual KDE tests. Reopening the gate solely from the earlier KWin report could instead present a genuinely minimised Wayland surface before a later focus-loss report arrives. No speculative fix is included; investigate if this symptom occurs in practice.
 
@@ -760,7 +771,7 @@ The result is reviewed as a Git diff in the data repository before the old files
 
 The following topics are intentionally postponed:
 
-* Detecting tools running inside a terminal (for example yazi or zsh in Kitty), for example through the window title.
+* Detecting the shell running in a terminal (for example zsh in Kitty or Git Bash in Windows Terminal); the window title does not tell shells apart.
 * A shell widget that inserts a command into the shell's command line (`cheatbox pick`).
 * Filling in placeholders before copying a command.
 * Pasting a command directly into the previously active window.
