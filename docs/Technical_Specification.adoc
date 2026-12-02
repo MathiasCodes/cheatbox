@@ -97,6 +97,9 @@ A double click on a row does the same.
 |Open the edit window with a new entry in the current context.
 The environment is that of the context chip, else that of the selected entry; the type is that of the selected entry, else shortcut.
 
+|`Ctrl+Shift+E`
+|Open the settings of the environment of the context chip, else that of the selected entry, in the edit window.
+
 |`Backspace` (empty search)
 |Remove the context filter.
 
@@ -122,7 +125,7 @@ The environment is that of the context chip, else that of the selected entry; th
 === Edit window
 
 The edit window is a separate, regular application window.
-It is used to create, edit, duplicate and delete entries.
+It is used to create, edit, duplicate and delete entries, and to edit the settings of an environment.
 
 *Fields*:
 
@@ -161,6 +164,23 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 * Closing the edit window never ends the application.
   Without a resident process, the application exits when the edit window is closed and the popup is hidden.
 * On Linux the window has the Wayland app id `io.github.cheatbox.Cheatbox.Edit`, so window rules for the popup do not apply to it.
+
+*Environment settings*:
+
+* With `Ctrl+Shift+E` in the popup, the edit window shows the settings of an environment instead of an entry; its title is "Cheatbox – Environment".
+  Opening it while the window has unsaved changes asks whether to discard them, as for an entry.
+* Fields: name, description, operating system, and the lists of the `detect` section: Windows applications (`detect.windows`), KDE window classes (`detect.kde`) and window titles (`detect.title`).
+  The lists of both platforms are shown on every platform.
+* The operating system is the default for entries without their own; its hint says so, because entries of the other operating system disappear from the list.
+* A list shows one value per row, each with a button that removes it; "Add" appends an empty row and puts the focus into it.
+* "Add current" below the list of the current platform's applications and below the window titles adds the application or the title of the window that was in the foreground when the popup opened.
+  Its tooltip shows the value; it is disabled, with a tooltip saying why, if there was no such window or the value is already in the list.
+  A title is added as it is, so it usually needs a `*` in place of its changing part.
+* The name is required and must differ from the names of all other environments, compared case-insensitively.
+  Renaming an environment does not rename its file.
+* Empty rows are ignored when saving.
+* Buttons: Save (also `Ctrl+S`) and Close (also `Esc`); environments cannot be duplicated or deleted in the edit window.
+* Saving writes only the settings; see <<writing-files,writing data files>>.
 
 [[shortcut-editor]]
 === Shortcut editor
@@ -615,6 +635,10 @@ Reading is lenient, and the canonical form is used whenever Cheatbox writes keys
   It is preceded by a blank line.
   The first shortcut of a file goes before its commands; the first command goes to the end of the file.
 * Deleting an entry removes the comments directly above it as well, since they belong to its table header; a list that becomes empty is removed.
+* Saving the settings of an environment sets `name`, `description` and `os` at the top of the file and the lists of the `detect` section, in the same way as the fields of an entry: unchanged values are not touched, empty ones are removed.
+  If the settings have changed on disk in the meantime, saving fails with a message; changes to entries do not count.
+  New fields are inserted in the order `name`, `description`, `os` and `windows`, `kde`, `title`.
+  A new `detect` section goes before the first entry, preceded by a blank line; a section that becomes empty is removed.
 * Moving an entry to another environment inserts it into the target file and then deletes it from the source file; the source entry is checked before inserting.
 * A new environment gets a new file named after the environment in lower case, with spaces replaced by hyphens and characters invalid in file names removed.
   Saving fails if the file exists.
@@ -776,5 +800,5 @@ The following topics are intentionally postponed:
 * Filling in placeholders before copying a command.
 * Pasting a command directly into the previously active window.
 * Ranking entries by usage.
-* Editing environment settings (`detect`, `os`) in the edit window.
+* Deleting an environment in the edit window.
 * A low-level keyboard hook on Windows while the shortcut editor is recording, so combinations reserved by the operating system can be captured as well.
