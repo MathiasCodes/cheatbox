@@ -20,13 +20,15 @@ use super::display::{
     key_tokens, load_cause, move_selection, search_entries, sentence, short_path,
     split_placeholders,
 };
-use super::edit_window::EditRequest;
+use super::edit_window::{EditRequest, EntryRequest};
+use super::environment_editor::EnvironmentRequest;
 use super::{theme, widgets};
 
 const TITLE: &str = "Cheatbox";
 const SEARCH_HINT: &str = "Search";
 const NO_ENTRIES: &str = "No entries. Press Ctrl+N to add one.";
 const NOTHING_SELECTED: &str = "No entry is selected.";
+const NO_ENVIRONMENT: &str = "No environment is selected.";
 const COPY_FAILED: &str = "The entry could not be copied";
 const EDIT_WINDOW_FAILED: &str = "The edit window could not be opened";
 const REQUESTS_FAILED: &str = "Cheatbox cannot receive requests, for example from the command line";
@@ -109,6 +111,8 @@ pub struct Popup {
     searcher: Searcher,
     /// Index into `environments` of the environment the list is restricted to.
     context: Option<usize>,
+    /// The window that was in the foreground when the popup opened.
+    foreground: Option<Foreground>,
     /// Index into `shown`.
     selected: usize,
     focus_search: bool,
@@ -135,6 +139,7 @@ impl Popup {
             query: Query::new(""),
             searcher: Searcher::default(),
             context: None,
+            foreground: None,
             selected: 0,
             focus_search: true,
             scroll_to_selected: false,
@@ -170,6 +175,7 @@ impl Popup {
         self.reset();
         self.context =
             context.and_then(|foreground| context_of(&self.environments, self.os, foreground));
+        self.foreground = context.cloned();
         self.refresh();
     }
 
@@ -244,13 +250,34 @@ impl Popup {
     /// Request to edit the selected entry.
     fn edit_request(&self) -> Option<EditRequest> {
         let entry = self.selected_entry()?;
-        Some(EditRequest {
+        Some(EditRequest::Entry(EntryRequest {
             data_dir: self.data_dir.clone(),
             environments: self.environments.clone(),
             entry: Some(entry),
             environment: Some(entry.0),
             kind: entry.1,
-        })
+        }))
+    }
+
+    /// Request to edit the settings of the environment of the context chip, else
+    /// that of the selected entry.
+    fn environment_request(&self) -> Option<EditRequest> {
+        let index = self
+            .context
+            .or(self.selected_entry().map(|(environment, _, _)| environment))?;
+        let environment = self.environments.get(index)?;
+        Some(EditRequest::Environment(Box::new(EnvironmentRequest {
+            data_dir: self.data_dir.clone(),
+            environment: environment.clone(),
+            other_names: self
+                .environments
+                .iter()
+                .enumerate()
+                .filter(|&(other, _)| other != index)
+                .map(|(_, other)| other.name.clone())
+                .collect(),
+            foreground: self.foreground.clone(),
+        })))
     }
 
     /// Request for a new entry in the current context: the environment of the
@@ -258,7 +285,7 @@ impl Popup {
     /// entry, else a shortcut.
     fn new_entry_request(&self) -> EditRequest {
         let selected = self.selected_entry();
-        EditRequest {
+        EditRequest::Entry(EntryRequest {
             data_dir: self.data_dir.clone(),
             environments: self.environments.clone(),
             entry: None,
@@ -266,7 +293,7 @@ impl Popup {
                 .context
                 .or(selected.map(|(environment, _, _)| environment)),
             kind: selected.map_or(EntryKind::Shortcut, |(_, kind, _)| kind),
-        }
+        })
     }
 
     /// Copies the selected entry to the clipboard.
@@ -331,12 +358,21 @@ impl Popup {
         if escape {
             return PopupAction::Hide;
         }
-        let (edit, new) = ui.input_mut(|input| {
+        // `Ctrl+Shift+E` first: `Ctrl+E` would match it as well, since egui ignores
+        // `Shift` unless asked for.
+        let (settings, edit, new) = ui.input_mut(|input| {
             (
+                input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::E),
                 input.consume_key(Modifiers::COMMAND, Key::E),
                 input.consume_key(Modifiers::COMMAND, Key::N),
             )
         });
+        if settings {
+            match self.environment_request() {
+                Some(request) => return PopupAction::Edit(Box::new(request)),
+                None => self.action_error = Some(NO_ENVIRONMENT.to_string()),
+            }
+        }
         if new {
             return PopupAction::Edit(Box::new(self.new_entry_request()));
         }

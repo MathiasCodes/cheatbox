@@ -17,6 +17,7 @@ pub use load::{DataDirError, LoadError, LoadResult, load_dir};
 pub use model::{Command, Detect, Environment, Foreground, Os, Shortcut, context_of};
 pub use search::{Field, Query, Searcher, command_fields, rank, shortcut_fields};
 pub use write::{
-    EntryKind, EntryLocation, EntryValues, Target, WriteError, create_environment, delete_entry,
-    insert_entry, save_entry, update_entry,
+    EntryKind, EntryLocation, EntryValues, EnvironmentLocation, EnvironmentValues, Target,
+    WriteError, create_environment, delete_entry, insert_entry, save_entry, update_entry,
+    update_environment,
 };

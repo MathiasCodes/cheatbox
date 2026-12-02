@@ -1,4 +1,5 @@
-//! The edit window: creates, edits, duplicates and deletes one entry.
+//! The edit window: creates, edits, duplicates and deletes one entry, or edits
+//! the settings of an environment.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,7 @@ use winit::event::{KeyEvent, Modifiers as WinitModifiers};
 use winit::window::{Window, WindowAttributes};
 
 use super::display::{sentence, short_path};
+use super::environment_editor::{EnvironmentEditor, EnvironmentRequest, SettingsError};
 use super::shortcut_editor::ShortcutEditor;
 use super::{theme, widgets};
 
@@ -21,6 +23,7 @@ use super::{theme, widgets};
 const APP_ID: &str = "io.github.cheatbox.Cheatbox.Edit";
 const TITLE_EDIT: &str = "Cheatbox – Edit";
 const TITLE_NEW: &str = "Cheatbox – New entry";
+const TITLE_ENVIRONMENT: &str = "Cheatbox – Environment";
 /// Logical size of the window.
 const SIZE: LogicalSize<f64> = LogicalSize::new(600.0, 700.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 360.0);
@@ -30,20 +33,20 @@ const TYPE: &str = "Type";
 const TYPE_FIXED: &str = "The type of an existing entry cannot be changed";
 const SHORTCUT: &str = "Shortcut";
 const COMMAND: &str = "Command";
-const NAME: &str = "Name";
+pub(super) const NAME: &str = "Name";
 const NAME_HINT: &str = "What the entry does";
 const KEYS: &str = "Keys";
 const COMMAND_HINT: &str = "Placeholders are written as <name>";
-const DESCRIPTION: &str = "Description";
+pub(super) const DESCRIPTION: &str = "Description";
 const CATEGORY: &str = "Category";
 const CATEGORY_HINT: &str = "Existing or new category";
-const OPERATING_SYSTEM: &str = "Operating system";
-const ALL: &str = "All";
-const WINDOWS: &str = "Windows";
-const LINUX: &str = "Linux";
+pub(super) const OPERATING_SYSTEM: &str = "Operating system";
+pub(super) const ALL: &str = "All";
+pub(super) const WINDOWS: &str = "Windows";
+pub(super) const LINUX: &str = "Linux";
 const KEYWORDS: &str = "Keywords";
 const KEYWORDS_HINT: &str = "Comma-separated";
-const REQUIRED: &str = "Required";
+pub(super) const REQUIRED: &str = "Required";
 const DUPLICATE: &str = "Duplicate";
 const DUPLICATE_HINT: &str = "Continue with a new entry with the same values";
 const DUPLICATE_DISABLED: &str = "Only an existing entry can be duplicated";
@@ -53,23 +56,29 @@ const CLOSE: &str = "Close";
 const CLOSE_HINT: &str = "Close the window (Esc)";
 const SAVE: &str = "Save";
 const SAVE_HINT: &str = "Save the entry (Ctrl+S)";
+const SAVE_SETTINGS_HINT: &str = "Save the settings (Ctrl+S)";
 const DELETE_QUESTION: &str = "Delete this entry?";
 const DISCARD: &str = "Discard";
 const DISCARD_QUESTION: &str = "Discard the unsaved changes?";
 const DISCARD_AND_OPEN_QUESTION: &str = "Discard the unsaved changes and open the other entry?";
+const DISCARD_AND_OPEN_ENVIRONMENT_QUESTION: &str =
+    "Discard the unsaved changes and open the environment?";
 const DISCARD_AND_QUIT_QUESTION: &str = "Discard the unsaved changes and quit Cheatbox?";
 const COPY_SUFFIX: &str = "(copy)";
 const SAVE_FAILED: &str = "The entry could not be saved";
 const DELETE_FAILED: &str = "The entry could not be deleted";
+const SETTINGS_SAVE_FAILED: &str = "The settings could not be saved";
 const REOPEN: &str = "Close the window and open the entry again.";
+const REOPEN_ENVIRONMENT: &str = "Close the window and open the environment again.";
 
 fn new_environment_hint(file_name: &str) -> String {
     format!("New environment, saved as {file_name}")
 }
 
 /// That `what` failed because of `error`, as sentences, with paths in the data
-/// directory shortened to the file name.
-fn write_error_message(what: &str, error: &WriteError, data_dir: &Path) -> String {
+/// directory shortened to the file name; `reopen` says what to do if the file
+/// changed on disk.
+fn write_error_message(what: &str, error: &WriteError, data_dir: &Path, reopen: &str) -> String {
     let file = |path: &Path| short_path(path, data_dir);
     match error {
         WriteError::Invalid(message) => sentence(&format!("{what}: {message}")),
@@ -78,14 +87,20 @@ fn write_error_message(what: &str, error: &WriteError, data_dir: &Path) -> Strin
             sentence(&format!("{what}: {}: {message}", file(path)))
         }
         WriteError::ChangedOnDisk { path } => {
-            format!("{what}: {} changed on disk. {REOPEN}", file(path))
+            format!("{what}: {} changed on disk. {reopen}", file(path))
         }
         WriteError::Exists { path } => format!("{what}: {} already exists.", file(path)),
     }
 }
 
 /// What to open in the edit window.
-pub struct EditRequest {
+pub enum EditRequest {
+    Entry(EntryRequest),
+    Environment(Box<EnvironmentRequest>),
+}
+
+/// An entry to open in the edit window.
+pub struct EntryRequest {
     pub data_dir: PathBuf,
     /// The environments as loaded by the popup.
     pub environments: Vec<Environment>,
@@ -174,6 +189,9 @@ pub struct EditWindow {
     /// A list of suggestions was open in the last frame; `Esc` closes it.
     suggestions_open: bool,
     focus_name: bool,
+    /// The settings of an environment, shown instead of the entry; `None` while
+    /// the window edits an entry.
+    settings: Option<EnvironmentEditor>,
 }
 
 impl EditWindow {
@@ -202,6 +220,7 @@ impl EditWindow {
             confirm: None,
             suggestions_open: false,
             focus_name: true,
+            settings: None,
         };
         window.load(request);
         window
@@ -227,14 +246,16 @@ impl EditWindow {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.original.is_some() {
+        if self.settings.is_some() {
+            TITLE_ENVIRONMENT
+        } else if self.original.is_some() {
             TITLE_EDIT
         } else {
             TITLE_NEW
         }
     }
 
-    /// Opens another entry; asks first if there are unsaved changes. Returns
+    /// Opens another entry or environment; asks first if there are unsaved changes. Returns
     /// `false` while the confirmation is pending.
     pub fn open(&mut self, request: EditRequest) -> bool {
         if self.is_dirty() {
@@ -269,7 +290,10 @@ impl EditWindow {
 
     /// Whether raw key events go to the shortcut editor instead of egui.
     pub fn is_recording(&self) -> bool {
-        self.confirm.is_none() && self.form.kind == EntryKind::Shortcut && self.keys.is_recording()
+        self.confirm.is_none()
+            && self.settings.is_none()
+            && self.form.kind == EntryKind::Shortcut
+            && self.keys.is_recording()
     }
 
     /// Records a raw key event; returns `true` if the keys changed.
@@ -287,6 +311,22 @@ impl EditWindow {
     }
 
     fn load(&mut self, request: EditRequest) {
+        self.field_errors.clear();
+        self.error = None;
+        self.confirm = None;
+        match request {
+            EditRequest::Entry(request) => {
+                self.settings = None;
+                self.load_entry(request);
+            }
+            EditRequest::Environment(request) => {
+                self.data_dir = request.data_dir.clone();
+                self.settings = Some(EnvironmentEditor::new(*request));
+            }
+        }
+    }
+
+    fn load_entry(&mut self, request: EntryRequest) {
         self.data_dir = request.data_dir;
         self.environments = request
             .environments
@@ -342,14 +382,14 @@ impl EditWindow {
         };
         self.keys = ShortcutEditor::new(keys);
         self.initial = (self.form.clone(), self.keys.snapshot());
-        self.field_errors.clear();
-        self.error = None;
-        self.confirm = None;
         self.focus_name = true;
     }
 
     fn is_dirty(&self) -> bool {
-        self.initial.0 != self.form || self.initial.1 != self.keys.snapshot()
+        match &self.settings {
+            Some(settings) => settings.is_dirty(),
+            None => self.initial.0 != self.form || self.initial.1 != self.keys.snapshot(),
+        }
     }
 
     /// The existing environment named like the environment field (case-insensitive).
@@ -403,36 +443,52 @@ impl EditWindow {
             widgets::error_message(ui, error);
         }
         ui.horizontal(|ui| {
-            let existing = self.original.is_some();
-            if ui
-                .add_enabled(existing, Button::new(DUPLICATE))
-                .on_hover_text(DUPLICATE_HINT)
-                .on_disabled_hover_text(DUPLICATE_DISABLED)
-                .clicked()
-            {
-                self.duplicate();
-            }
-            if ui
-                .add_enabled(existing, widgets::danger_button(ui, DELETE))
-                .on_disabled_hover_text(DELETE_DISABLED)
-                .clicked()
-            {
-                self.confirm = Some(Confirm::Delete);
+            if self.settings.is_none() {
+                self.entry_buttons(ui);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let close = ui.button(CLOSE).on_hover_text(CLOSE_HINT);
                 if close.clicked() && self.request_close() {
                     *action = EditAction::Close;
                 }
+                let save_hint = match self.settings {
+                    Some(_) => SAVE_SETTINGS_HINT,
+                    None => SAVE_HINT,
+                };
                 let save = widgets::primary_button(ui, SAVE);
-                if ui.add(save).on_hover_text(SAVE_HINT).clicked() {
+                if ui.add(save).on_hover_text(save_hint).clicked() {
                     *action = self.save();
                 }
             });
         });
     }
 
+    /// The buttons acting on an entry: Duplicate and Delete.
+    fn entry_buttons(&mut self, ui: &mut Ui) {
+        let existing = self.original.is_some();
+        if ui
+            .add_enabled(existing, Button::new(DUPLICATE))
+            .on_hover_text(DUPLICATE_HINT)
+            .on_disabled_hover_text(DUPLICATE_DISABLED)
+            .clicked()
+        {
+            self.duplicate();
+        }
+        if ui
+            .add_enabled(existing, widgets::danger_button(ui, DELETE))
+            .on_disabled_hover_text(DELETE_DISABLED)
+            .clicked()
+        {
+            self.confirm = Some(Confirm::Delete);
+        }
+    }
+
     fn fields(&mut self, ui: &mut Ui) {
+        if let Some(settings) = &mut self.settings {
+            settings.ui(ui);
+            self.suggestions_open = false;
+            return;
+        }
         let existing = self.original.is_some();
         let keys = self.keys.snapshot();
         if keys != self.keys_at_validation {
@@ -575,7 +631,10 @@ impl EditWindow {
         let (question, button) = match self.confirm.as_ref()? {
             Confirm::Delete => (DELETE_QUESTION, DELETE),
             Confirm::DiscardAndClose => (DISCARD_QUESTION, DISCARD),
-            Confirm::DiscardAndOpen(_) => (DISCARD_AND_OPEN_QUESTION, DISCARD),
+            Confirm::DiscardAndOpen(request) => match **request {
+                EditRequest::Entry(_) => (DISCARD_AND_OPEN_QUESTION, DISCARD),
+                EditRequest::Environment(_) => (DISCARD_AND_OPEN_ENVIRONMENT_QUESTION, DISCARD),
+            },
             Confirm::DiscardAndQuit => (DISCARD_AND_QUIT_QUESTION, DISCARD),
         };
         let answer = widgets::confirmation(ui.ctx(), Id::unique("edit_confirm"), question, button);
@@ -596,8 +655,26 @@ impl EditWindow {
         }
     }
 
-    /// Validates and saves the entry; closes the window on success.
+    /// Validates and saves the entry or the settings; closes the window on success.
     fn save(&mut self) -> EditAction {
+        if let Some(settings) = &mut self.settings {
+            return match settings.save() {
+                Ok(()) => EditAction::Close,
+                Err(SettingsError::Fields) => {
+                    self.error = None;
+                    EditAction::None
+                }
+                Err(SettingsError::Write(error)) => {
+                    self.error = Some(write_error_message(
+                        SETTINGS_SAVE_FAILED,
+                        &error,
+                        &self.data_dir,
+                        REOPEN_ENVIRONMENT,
+                    ));
+                    EditAction::None
+                }
+            };
+        }
         match self.try_save() {
             Ok(()) => EditAction::Close,
             Err(SaveError::Fields(errors)) => {
@@ -663,7 +740,12 @@ impl EditWindow {
             },
         };
         save_entry(self.original.as_ref(), target, form.kind, &values).map_err(|error| {
-            SaveError::Write(write_error_message(SAVE_FAILED, &error, &self.data_dir))
+            SaveError::Write(write_error_message(
+                SAVE_FAILED,
+                &error,
+                &self.data_dir,
+                REOPEN,
+            ))
         })
     }
 
@@ -674,7 +756,12 @@ impl EditWindow {
         match delete_entry(original) {
             Ok(()) => EditAction::Close,
             Err(error) => {
-                self.error = Some(write_error_message(DELETE_FAILED, &error, &self.data_dir));
+                self.error = Some(write_error_message(
+                    DELETE_FAILED,
+                    &error,
+                    &self.data_dir,
+                    REOPEN,
+                ));
                 EditAction::None
             }
         }
@@ -758,13 +845,38 @@ mod tests {
             }],
             ..Environment::default()
         };
-        EditRequest {
+        EditRequest::Entry(EntryRequest {
             data_dir: PathBuf::from("."),
             environments: vec![environment],
             entry,
             environment: Some(0),
             kind: EntryKind::Command,
-        }
+        })
+    }
+
+    fn environment_request() -> EditRequest {
+        EditRequest::Environment(Box::new(EnvironmentRequest {
+            data_dir: PathBuf::from("."),
+            environment: Environment {
+                name: "Firefox".to_string(),
+                source: PathBuf::from("firefox.toml"),
+                ..Environment::default()
+            },
+            other_names: Vec::new(),
+            foreground: None,
+        }))
+    }
+
+    #[test]
+    fn switches_between_entry_and_environment() {
+        let mut window = EditWindow::new(request(Some((0, EntryKind::Shortcut, 0))));
+        assert!(window.open(environment_request()));
+        assert_eq!(window.title(), TITLE_ENVIRONMENT);
+        assert!(!window.is_dirty());
+        assert!(!window.is_recording());
+        assert!(window.open(request(None)));
+        assert_eq!(window.title(), TITLE_NEW);
+        assert!(window.settings.is_none());
     }
 
     #[test]
@@ -825,13 +937,13 @@ mod tests {
             path: data_dir.join("firefox.toml"),
         };
         assert_eq!(
-            write_error_message(SAVE_FAILED, &error, &data_dir),
+            write_error_message(SAVE_FAILED, &error, &data_dir, REOPEN),
             "The entry could not be saved: firefox.toml changed on disk. \
              Close the window and open the entry again."
         );
         let error = WriteError::Invalid("invalid keys: empty".to_string());
         assert_eq!(
-            write_error_message(DELETE_FAILED, &error, &data_dir),
+            write_error_message(DELETE_FAILED, &error, &data_dir, REOPEN),
             "The entry could not be deleted: invalid keys: empty."
         );
     }
@@ -868,7 +980,9 @@ mod tests {
 
     #[test]
     fn categories_and_keywords() {
-        let request = request(None);
+        let EditRequest::Entry(request) = request(None) else {
+            panic!("expected an entry request");
+        };
         assert_eq!(categories(&request.environments[0]), ["Tabs", "Files"]);
         assert_eq!(split_keywords(" a, ,b ,"), ["a", "b"]);
     }

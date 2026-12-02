@@ -15,10 +15,16 @@ use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
 use super::files::file_name_for_environment;
 use super::keys::normalise_keys;
-use super::model::{Command, Environment, Os, Shortcut};
+use super::model::{Command, Detect, Environment, Os, Shortcut};
 
 /// Field order of an entry, as written by the migration.
 const FIELD_ORDER: [&str; 6] = ["name", "", "category", "description", "os", "keywords"];
+/// Order of the environment settings at the top of a file.
+const SETTINGS_ORDER: [&str; 3] = ["name", "description", "os"];
+/// Order of the lists in the `detect` section.
+const DETECT_ORDER: [&str; 3] = ["windows", "kde", "title"];
+/// Lists of entries; a new `detect` section goes before the first of them.
+const LIST_KEYS: [&str; 2] = ["shortcuts", "commands"];
 
 /// Kind of an entry and the list it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,6 +122,43 @@ impl EntryLocation {
             index,
             original: EntryValues::of(environment, kind, index)?,
         })
+    }
+}
+
+/// The settings of an environment: everything in its file except the entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvironmentValues {
+    pub name: String,
+    pub description: Option<String>,
+    pub os: Option<Os>,
+    pub detect: Detect,
+}
+
+impl From<&Environment> for EnvironmentValues {
+    fn from(environment: &Environment) -> Self {
+        EnvironmentValues {
+            name: environment.name.clone(),
+            description: environment.description.clone(),
+            os: environment.os,
+            detect: environment.detect.clone(),
+        }
+    }
+}
+
+/// An environment as it was loaded: its file and original settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentLocation {
+    pub path: PathBuf,
+    pub original: EnvironmentValues,
+}
+
+impl EnvironmentLocation {
+    /// Location of a loaded `environment`.
+    pub fn of(environment: &Environment) -> EnvironmentLocation {
+        EnvironmentLocation {
+            path: environment.source.clone(),
+            original: EnvironmentValues::from(environment),
+        }
     }
 }
 
@@ -270,6 +313,31 @@ pub fn create_environment(
     Ok(path)
 }
 
+/// Updates the settings of an environment in place: only changed values are set
+/// or removed, the entries and the formatting of everything else are kept.
+pub fn update_environment(
+    location: &EnvironmentLocation,
+    values: &EnvironmentValues,
+) -> Result<(), WriteError> {
+    let values = prepare_environment(values)?;
+    let (mut doc, line_ending) = open(&location.path)?;
+    let current = parse_environment(&doc, &location.path)?;
+    if EnvironmentValues::from(&current) != location.original {
+        return Err(changed(&location.path));
+    }
+    let settings = [
+        ("name", Some(Desired::Text(&values.name))),
+        (
+            "description",
+            values.description.as_deref().map(Desired::Text),
+        ),
+        ("os", values.os.map(|os| Desired::Text(os.name()))),
+    ];
+    apply_fields(doc.as_table_mut(), &settings, &SETTINGS_ORDER);
+    apply_detect(&mut doc, &location.path, &values.detect)?;
+    write_document(&location.path, &doc, line_ending)
+}
+
 /// Line ending of a file; new content follows the existing one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineEnding {
@@ -321,6 +389,40 @@ fn prepare(kind: EntryKind, values: &EntryValues) -> Result<EntryValues, WriteEr
     })
 }
 
+/// Validates the settings and brings them into the form they are written in:
+/// trimmed, blank description and list values removed.
+fn prepare_environment(values: &EnvironmentValues) -> Result<EnvironmentValues, WriteError> {
+    let name = values.name.trim();
+    if name.is_empty() {
+        return Err(WriteError::Invalid(
+            "the environment name must not be empty".to_string(),
+        ));
+    }
+    let list = |values: &[String]| -> Vec<String> {
+        values
+            .iter()
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    Ok(EnvironmentValues {
+        name: name.to_string(),
+        description: values
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string),
+        os: values.os,
+        detect: Detect {
+            windows: list(&values.detect.windows),
+            kde: list(&values.detect.kde),
+            title: list(&values.detect.title),
+        },
+    })
+}
+
 /// Reads and parses a data file.
 fn open(path: &Path) -> Result<(DocumentMut, LineEnding), WriteError> {
     let content = fs::read_to_string(path).map_err(|source| WriteError::Io {
@@ -354,15 +456,19 @@ fn check_unchanged(location: &EntryLocation) -> Result<(), WriteError> {
 }
 
 fn verify(doc: &DocumentMut, location: &EntryLocation) -> Result<(), WriteError> {
-    let environment: Environment =
-        toml::from_str(&doc.to_string()).map_err(|error| WriteError::Parse {
-            path: location.path.clone(),
-            message: error.message().to_string(),
-        })?;
+    let environment = parse_environment(doc, &location.path)?;
     match EntryValues::of(&environment, location.kind, location.index) {
         Some(current) if current == location.original => Ok(()),
         _ => Err(changed(&location.path)),
     }
+}
+
+/// The environment as the loader reads the document.
+fn parse_environment(doc: &DocumentMut, path: &Path) -> Result<Environment, WriteError> {
+    toml::from_str(&doc.to_string()).map_err(|error| WriteError::Parse {
+        path: path.to_path_buf(),
+        message: error.message().to_string(),
+    })
 }
 
 fn changed(path: &Path) -> WriteError {
@@ -444,10 +550,8 @@ fn insert_into(
     Ok(index)
 }
 
-/// Sets the fields of an entry table to `values`, in canonical field order for
-/// new fields. Unchanged fields are not touched; empty optional fields are removed.
+/// Sets the fields of an entry table to `values`; see [`apply_fields`].
 fn apply_values(table: &mut Table, kind: EntryKind, values: &EntryValues) {
-    let order = kind.field_order();
     let fields: [(&str, Option<Desired>); 6] = [
         ("name", Some(Desired::Text(&values.name))),
         (kind.value_key(), Some(Desired::Text(&values.value))),
@@ -462,7 +566,59 @@ fn apply_values(table: &mut Table, kind: EntryKind, values: &EntryValues) {
             (!values.keywords.is_empty()).then_some(Desired::List(&values.keywords)),
         ),
     ];
-    for (key, desired) in fields {
+    apply_fields(table, &fields, &kind.field_order());
+}
+
+/// Sets the lists of the `detect` section to `detect`; see [`apply_fields`]. A new
+/// section goes before the first entry, a section that becomes empty is removed.
+fn apply_detect(doc: &mut DocumentMut, path: &Path, detect: &Detect) -> Result<(), WriteError> {
+    fn list(values: &[String]) -> Option<Desired<'_>> {
+        (!values.is_empty()).then_some(Desired::List(values))
+    }
+    let fields = [
+        ("windows", list(&detect.windows)),
+        ("kde", list(&detect.kde)),
+        ("title", list(&detect.title)),
+    ];
+    if fields.iter().all(|(_, desired)| desired.is_none()) {
+        doc.remove("detect");
+        return Ok(());
+    }
+    if !doc.contains_key("detect") {
+        let mut table = Table::new();
+        table.decor_mut().set_prefix("\n");
+        // Like a new list in `insert_into`: the section takes the position of the
+        // first entry, and the lists are inserted again so that it comes first.
+        let first = LIST_KEYS
+            .iter()
+            .filter_map(|key| doc.get(key).and_then(Item::as_array_of_tables))
+            .filter_map(|list| list.get(0).and_then(Table::position))
+            .min();
+        table.set_position(first);
+        doc.insert("detect", Item::Table(table));
+        if first.is_some() {
+            for key in LIST_KEYS {
+                if let Some((key, item)) = doc.as_table_mut().remove_entry(key) {
+                    doc.as_table_mut().insert_formatted(&key, item);
+                }
+            }
+        }
+    }
+    let table = doc
+        .get_mut("detect")
+        .and_then(Item::as_table_mut)
+        .ok_or_else(|| WriteError::Parse {
+            path: path.to_path_buf(),
+            message: "\"detect\" must be written as a table ([detect])".to_string(),
+        })?;
+    apply_fields(table, &fields, &DETECT_ORDER);
+    Ok(())
+}
+
+/// Sets `fields` in `table`, inserting new ones in `order`. Unchanged fields are
+/// not touched; fields without a desired value are removed.
+fn apply_fields(table: &mut Table, fields: &[(&str, Option<Desired>)], order: &[&str]) {
+    for &(key, desired) in fields {
         match desired {
             None => {
                 table.remove(key);
@@ -476,7 +632,7 @@ fn apply_values(table: &mut Table, kind: EntryKind, values: &EntryValues) {
                     }
                     *item = Item::Value(value);
                 }
-                None => insert_in_order(table, key, desired.to_value(), &order),
+                None => insert_in_order(table, key, desired.to_value(), order),
             },
         }
     }
@@ -517,15 +673,16 @@ impl Desired<'_> {
     }
 }
 
-/// Inserts a field before all fields that follow it in `order`.
+/// Inserts a field before all fields that follow it in `order`. Tables, such as
+/// the lists at the top of a file, are not moved.
 fn insert_in_order(table: &mut Table, key: &str, value: Value, order: &[&str]) {
     let rank = |name: &str| order.iter().position(|o| *o == name).unwrap_or(order.len());
     let own = rank(key);
     table.insert(key, Item::Value(value));
     let following: Vec<String> = table
         .iter()
+        .filter(|(name, item)| *name != key && item.is_value() && rank(name) > own)
         .map(|(name, _)| name.to_string())
-        .filter(|name| name != key && rank(name) > own)
         .collect();
     for name in following {
         if let Some((name, item)) = table.remove_entry(&name) {
@@ -772,6 +929,90 @@ keywords = ["settings"]
         assert!(matches!(error, WriteError::ChangedOnDisk { .. }), "{error}");
         assert!(error.to_string().contains("changed on disk"));
         assert_eq!(read(&dir, "firefox.toml"), changed_content);
+    }
+
+    fn settings(dir: &TempDir, name: &str) -> (EnvironmentLocation, EnvironmentValues) {
+        let location = EnvironmentLocation::of(&environment(dir, name));
+        let values = location.original.clone();
+        (location, values)
+    }
+
+    #[test]
+    fn update_environment_changes_only_the_settings() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let (location, mut values) = settings(&dir, "Firefox");
+        values.name = " Mozilla Firefox ".to_string();
+        values.description = None;
+        values.os = Some(Os::Windows);
+        values.detect.windows.push("firefox-esr.exe".to_string());
+        values.detect.title = vec!["* — Mozilla Firefox".to_string(), " ".to_string()];
+        update_environment(&location, &values).unwrap();
+
+        let expected = FIREFOX
+            .replace(
+                "name = \"Firefox\"\ndescription = \"Web browser\"   # optional\n",
+                "name = \"Mozilla Firefox\"\nos = \"windows\"\n",
+            )
+            .replace(
+                "windows = [\"firefox.exe\"]\n",
+                "windows = [\"firefox.exe\", \"firefox-esr.exe\"]\ntitle = [\"* — Mozilla Firefox\"]\n",
+            );
+        assert_eq!(read(&dir, "firefox.toml"), expected);
+    }
+
+    #[test]
+    fn update_environment_inserts_detect_before_the_entries() {
+        let content =
+            "name = \"yazi\"\n\n# Navigation\n[[shortcuts]]\nname = \"Up\"\nkeys = \"K\"\n";
+        let dir = data_dir(&[("yazi.toml", content)]);
+        let (location, mut values) = settings(&dir, "yazi");
+        values.detect.title = vec!["Yazi: *".to_string()];
+        update_environment(&location, &values).unwrap();
+        assert_eq!(
+            read(&dir, "yazi.toml"),
+            "name = \"yazi\"\n\n[detect]\ntitle = [\"Yazi: *\"]\n\n# Navigation\n[[shortcuts]]\nname = \"Up\"\nkeys = \"K\"\n"
+        );
+        assert_eq!(environment(&dir, "yazi").detect.title, ["Yazi: *"]);
+    }
+
+    #[test]
+    fn update_environment_removes_an_empty_detect_section() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let (location, mut values) = settings(&dir, "Firefox");
+        values.detect = Detect::default();
+        update_environment(&location, &values).unwrap();
+        let content = read(&dir, "firefox.toml");
+        assert!(!content.contains("[detect]"), "{content}");
+        assert!(!content.contains("firefox.exe"), "{content}");
+        assert_eq!(environment(&dir, "Firefox").shortcuts.len(), 3);
+    }
+
+    #[test]
+    fn update_environment_ignores_changed_entries_but_not_changed_settings() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let (location, mut values) = settings(&dir, "Firefox");
+        values.os = Some(Os::Linux);
+        let entries_changed = FIREFOX.replace("Reopen tab", "Reopen closed tab");
+        fs::write(dir.path().join("firefox.toml"), &entries_changed).unwrap();
+        update_environment(&location, &values).unwrap();
+        assert_eq!(environment(&dir, "Firefox").os, Some(Os::Linux));
+
+        let (location, mut values) = settings(&dir, "Firefox");
+        values.os = None;
+        let settings_changed = read(&dir, "firefox.toml").replace("Web browser", "Browser");
+        fs::write(dir.path().join("firefox.toml"), &settings_changed).unwrap();
+        let error = update_environment(&location, &values).unwrap_err();
+        assert!(matches!(error, WriteError::ChangedOnDisk { .. }), "{error}");
+        assert_eq!(read(&dir, "firefox.toml"), settings_changed);
+    }
+
+    #[test]
+    fn update_environment_needs_a_name() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let (location, mut values) = settings(&dir, "Firefox");
+        values.name = " ".to_string();
+        let error = update_environment(&location, &values).unwrap_err();
+        assert!(matches!(error, WriteError::Invalid(_)), "{error}");
     }
 
     #[test]

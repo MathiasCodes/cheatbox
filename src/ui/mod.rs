@@ -8,6 +8,7 @@ pub(crate) use app::{
 mod display;
 mod edit_window;
 mod egui_window;
+mod environment_editor;
 mod fonts;
 mod gl_window;
 mod icon;
