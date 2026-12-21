@@ -723,14 +723,15 @@ Default features are off; only `freedesktop` and `coinit_apartmentthreaded` are 
 * There is no local Rust toolchain on the development machine; building, testing, linting and formatting run in a Docker container.
 * Windows executables for manual testing are cross-compiled with the GNU target.
   `build.rs` embeds `resources/cheatbox.ico` and the product name with the MinGW-w64 resource compiler.
-* The GitHub Actions workflow `.github/workflows/windows.yml` runs the checks natively on Windows and builds the executable with the MSVC target, which `build.rs` serves with the Windows SDK resource compiler.
-  It is started by hand, so that pushes cost no runner minutes; Windows-specific failures therefore show at the latest in the release workflow.
-  It checks out with LF line endings, verifies that `cheatbox.exe --version` reports the version from `Cargo.toml` and uploads the executable with its SHA-256 checksum as an artifact.
-* Releases are made by starting the workflow `.github/workflows/windows-release.yml` by hand on the default branch.
-  `.github/scripts/check-release-version.sh` requires a version `X.Y.Z` in `Cargo.toml` that matches `Cargo.lock`, has no tag `v<version>` or release yet and is higher than the highest existing tag `vX.Y.Z`.
-  The workflow then checks and builds like the Windows workflow, creates the tag at the built commit through the GitHub API without ever moving an existing tag (`reserve-release-tag.sh`), and publishes a GitHub release with the executable and its checksum.
-  If publishing fails after the tag was created, the tag is left in place for manual clean-up.
-  These executables are meant for installation: Microsoft Defender has reported the unsigned GNU build as malware (`Trojan:Win32/Cloxer`), presumably a false positive.
+* `check.sh` lints on Linux also the `x86_64-pc-windows-gnu` target, so that `platform::windows` is checked without a Windows host; `build.rs` then needs the MinGW-w64 `windres` and the `gcc` it preprocesses with.
+* CI and releases call the shared workflows of `MathiasCodes/release-tools`.
+  `.github/workflows/ci.yml` (`rust-ci.yml`) is started by hand, so that pushes cost no runner minutes; Windows-specific failures therefore show at the latest in the release workflow.
+  It runs `check.sh` on Linux and builds and tests Windows x64 with the MSVC target, which `build.rs` serves with the Windows SDK resource compiler, and Linux x64 natively.
+* A release starts when a tag `v<version>` is pushed (`.github/workflows/release.yml`, `rust-release.yml`).
+  The workflow requires the tag to match the version in `Cargo.toml` and `Cargo.lock`, the tagged commit to be on the default branch and no release to exist yet.
+  It tests and builds both targets from the tagged commit, checks that `cheatbox --version` prints `cheatbox <version>` and that the Windows executable does not import the VC++ runtime (`build.rs` links it statically with `static_vcruntime`), creates a draft release and publishes it once everything succeeded.
+  The release has `cheatbox-<version>-<target>.zip|.tar.gz` with the executable, `README.md` and `LICENSE`, plus `SHA256SUMS`; the Linux archive also has the desktop entries from `resources/linux` and the icon below `share/`, which `install-tool --app` installs.
+  These MSVC executables are meant for installation: Microsoft Defender has reported the unsigned GNU build as malware (`Trojan:Win32/Cloxer`), presumably a false positive.
 * `resources/cheatbox.svg` is the source of the icon; `tools/render-icon.sh` renders it into `resources/cheatbox.ico` (bitmaps up to 64 px, which the windows use, and a 256 px PNG) and runs in the container with the packages `librsvg2-bin` and `icoutils`.
 * The KDE integration is tested manually on Arch Linux with KDE Plasma 6.
 

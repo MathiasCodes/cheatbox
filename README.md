@@ -73,6 +73,25 @@ hotkey = "Super+Y"              # Windows only; on KDE use the system settings
 hide_on_focus_loss = true       # close the popup when it loses focus
 ```
 
+## Installation
+
+Each GitHub release has `cheatbox-<version>-x86_64-pc-windows-msvc.zip` and `cheatbox-<version>-x86_64-unknown-linux-gnu.tar.gz` with `cheatbox`, `README.md` and `LICENSE`, plus `SHA256SUMS`.
+The Linux archive also carries the desktop entries and the icon below `share/`, so that KDE shows Cheatbox's windows with their icon and name.
+The Windows executable needs no VC++ Redistributable; the Linux executable is built on Ubuntu 24.04 and needs glibc 2.39 or later.
+
+Install and update it with `install-tool` from [release-tools](https://github.com/MathiasCodes/release-tools), per user and without admin rights; it checks the SHA-256 digest.
+The repository is private, so `install-tool` needs a token: `GH_TOKEN`, `GITHUB_TOKEN` or the one Git Credential Manager stores for `github.com`.
+
+```sh
+./install-tool.sh --app MathiasCodes/cheatbox-rust             # latest release
+./install-tool.sh --app --restart MathiasCodes/cheatbox-rust   # update and restart a running Cheatbox
+./install-tool.sh --app --from-file target/docker-windows/release/cheatbox.exe   # local build
+```
+
+On Windows this installs `%LOCALAPPDATA%\Programs\cheatbox\cheatbox.exe` and a Start-menu shortcut; on Linux `~/.local/bin/cheatbox` and the `share/` files in `~/.local/share`.
+A running Cheatbox is renamed out of the way, so it can stay open during an update.
+Configuration and data directories are unchanged.
+
 ## Building and checking
 
 ```sh
@@ -81,46 +100,26 @@ cargo build --release
 ```
 
 `check.sh` runs `cargo fmt --check`, `cargo clippy` with warnings denied and the tests for the whole workspace.
-The author builds in a Docker container and cross-compiles the Windows executable with the `x86_64-pc-windows-gnu` target.
+On Linux it also runs clippy for the `x86_64-pc-windows-gnu` target, because most of `platform::windows` is not compiled on Linux; this needs `rustup` and, for `build.rs`, the MinGW-w64 `windres` and `gcc`.
+The author builds in a Docker container (`rust-check.sh --windows`) and cross-compiles the Windows executable with the `x86_64-pc-windows-gnu` target.
 
-### Publish locally
-
-On Linux or Windows in Git Bash, install a native release build with Bash, Rust (`cargo` and `rustc`) available:
-
-```sh
-./publish.sh --dry-run    # Preview without building or installing
-./publish.sh              # Confirm with Enter (or cancel with n)
-./publish.sh --force      # Skip confirmation
-./publish.sh --verbose    # Show build output
-```
-
-Run `./publish.sh --help` for all options. The script builds only `cheatbox` with the locked dependencies in its own repository, then installs it at `~/.local/bin/cheatbox` on Linux or `%USERPROFILE%\AppData\Local\bin\cheatbox.exe` on Windows (Git Bash requires `cygpath`). Ensure that directory is on your `PATH`. The script refuses an existing symlink at the destination and stages the new executable there before replacing the old one; if replacement is blocked on Windows, close Cheatbox and retry. On Linux it also installs the desktop entries and the icon below `~/.local/share`, so that KDE shows Cheatbox's windows with their icon and name. Restart any running Cheatbox after installation. Configuration and data directories are unchanged.
-
-Without a local Rust toolchain, build the executable elsewhere, for example in a Docker container, and install it with `--binary`; the script then neither needs nor runs `cargo`:
-
-```sh
-./publish.sh --binary target/docker-windows/release/cheatbox.exe
-```
-
-On Windows the file must be an `.exe`; Windows paths such as `C:\Tools\cheatbox.exe` are accepted.
-
-On Windows, prefer the MSVC executable that GitHub Actions builds.
-The repository is private, so download it in the browser while signed in to GitHub: `cheatbox.exe` and `cheatbox.exe.sha256` from the latest release, or for a build of `main` without a release, the artifact `cheatbox-windows-x64` (a ZIP with both files) from a run of the workflow "Windows", which you start by hand under Actions.
-Then check and install it from the download folder:
-
-```sh
-(cd ~/Downloads && sha256sum -c cheatbox.exe.sha256)
-./publish.sh --binary ~/Downloads/cheatbox.exe
-```
+The workflow "CI" (`.github/workflows/ci.yml`) is started by hand under Actions, so that pushes cost no runner minutes.
+It runs `check.sh` on Linux and builds and tests Windows x64 (MSVC) and Linux x64 natively.
 
 ### Release
 
 1. Increase `version` in `Cargo.toml` and build once, so that `Cargo.lock` takes over the new version.
 2. Commit and push to `main`.
-3. On GitHub, under Actions, run the workflow "Windows release" on `main`.
+3. Tag the commit and push the tag:
 
-The workflow refuses a version that is not higher than the last release, checks and builds Cheatbox, creates the tag `v<version>` and publishes the release with `cheatbox.exe` and `cheatbox.exe.sha256`.
-Do not create `v*` tags by hand.
+   ```sh
+   git tag -a v0.2.0 -m "Release 0.2.0"
+   git push origin v0.2.0
+   ```
+
+The workflow "Release" checks that the tag matches the version, that the commit is on `main` and that no release exists yet.
+It tests and builds Windows x64 and Linux x64, checks `cheatbox --version` and the static VC++ runtime, and publishes the release.
+If a run fails, delete the draft release (if any) and the tag (`git push --delete origin v0.2.0`, `git tag -d v0.2.0`), fix the problem and tag again.
 
 ## Migration from the YAML format
 

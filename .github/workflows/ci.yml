@@ -1,0 +1,20 @@
+name: CI
+
+# Started by hand, so that pushes cost no runner minutes: runs check.sh on
+# Linux (including clippy for the Windows target) and builds and tests
+# Windows x64 (MSVC) and Linux x64 natively through the shared workflow of
+# MathiasCodes/release-tools.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: MathiasCodes/release-tools/.github/workflows/rust-ci.yml@v1
+    with:
+      # windres (and the gcc it preprocesses with) for build.rs when
+      # check.sh lints the Windows GNU target.
+      linux-packages: binutils-mingw-w64-x86-64 gcc-mingw-w64-x86-64

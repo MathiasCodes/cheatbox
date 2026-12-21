@@ -38,8 +38,9 @@ Read it before changing behaviour, and update it in the same change when behavio
 - Read [docs/ui-styleguide.md](docs/ui-styleguide.md) before changing UI code; the look of the user interface follows it: no literal spacing, sizes, radii, font sizes or colours in UI code.
 - Unit tests in a `#[cfg(test)] mod tests` next to the code; `tempfile` for file tests.
 - `./check.sh` must pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
-  Clippy with `-D warnings` must also pass for `--target x86_64-pc-windows-gnu`, because most of `platform::windows` is not compiled on Linux.
+  On Linux it also runs clippy for `--target x86_64-pc-windows-gnu`, because most of `platform::windows` is not compiled on Linux; run it with `rust-check.sh --windows` (the image has the target and `windres`).
 - There is no local Rust toolchain on the author's machine; builds and checks run in a Docker container.
-- `.github/workflows/windows.yml`, started by hand, runs `./check.sh` natively on Windows (MSVC) and builds the executable to install; nothing runs on push.
-  Releases come only from `windows-release.yml`, started by hand; it creates the tag itself, so never push `v*` tags.
-  Pin actions to a commit SHA with the version as a comment.
+- CI and releases call the shared workflows of `MathiasCodes/release-tools` (`.github/workflows/ci.yml`, `release.yml`).
+  `ci.yml` is started by hand, so nothing runs on push; it runs `./check.sh` on Linux and builds and tests Windows (MSVC) and Linux natively.
+  A release starts when the user pushes a tag `v<version>`; never create or push tags without being asked.
+  The release workflow requires `cheatbox --version` to print `cheatbox <version>` and a statically linked VC++ runtime (`static_vcruntime` in `build.rs`).
