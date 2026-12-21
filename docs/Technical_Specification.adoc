@@ -125,7 +125,7 @@ The environment is that of the context chip, else that of the selected entry; th
 === Edit window
 
 The edit window is a separate, regular application window.
-It is used to create, edit, duplicate and delete entries, and to edit the settings of an environment.
+It is used to create, edit, duplicate and delete entries, and to edit the settings of an environment or delete it.
 
 *Fields*:
 
@@ -179,8 +179,10 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 * The name is required and must differ from the names of all other environments, compared case-insensitively.
   Renaming an environment does not rename its file.
 * Empty rows are ignored when saving.
-* Buttons: Save (also `Ctrl+S`) and Close (also `Esc`); environments cannot be duplicated or deleted in the edit window.
+* Buttons: Delete on the left, Save (also `Ctrl+S`) and Close (also `Esc`) on the right; environments cannot be duplicated in the edit window.
 * Saving writes only the settings; see <<writing-files,writing data files>>.
+* Deleting an environment deletes all its entries and requires confirmation, which names the environment, the number of its entries and its file, for example "Delete the environment "Firefox" and its 42 entries? The file firefox.toml is moved to the recycle bin."; on Linux it says "trash".
+  Unsaved changes to the settings are discarded with it; the window asks only once.
 
 [[shortcut-editor]]
 === Shortcut editor
@@ -639,6 +641,9 @@ Reading is lenient, and the canonical form is used whenever Cheatbox writes keys
   If the settings have changed on disk in the meantime, saving fails with a message; changes to entries do not count.
   New fields are inserted in the order `name`, `description`, `os` and `windows`, `kde`, `title`.
   A new `detect` section goes before the first entry, preceded by a blank line; a section that becomes empty is removed.
+* Deleting an environment moves its file to the trash of the operating system: the recycle bin on Windows, the freedesktop.org trash on Linux.
+  If the environment, its settings or any of its entries, has changed on disk in the meantime, deleting fails with a message, so entries added since loading are not deleted unseen.
+  The check is part of the core library; the move to the trash is passed in by the caller, so the core stays free of platform dependencies.
 * Moving an entry to another environment inserts it into the target file and then deletes it from the source file; the source entry is checked before inserting.
 * A new environment gets a new file named after the environment in lower case, with spaces replaced by hyphens and characters invalid in file names removed.
   Saving fails if the file exists.
@@ -707,6 +712,10 @@ One clipboard object is kept for the lifetime of the process.
 
 |`dirs`
 |Platform-specific default directories.
+
+|`trash`
+|Moving the file of a deleted environment to the trash.
+Default features are off; only `freedesktop` and `coinit_apartmentthreaded` are used, so neither `zbus` 5 nor `jiff` is pulled in.
 |===
 
 == Build and test
@@ -800,5 +809,4 @@ The following topics are intentionally postponed:
 * Filling in placeholders before copying a command.
 * Pasting a command directly into the previously active window.
 * Ranking entries by usage.
-* Deleting an environment in the edit window.
 * A low-level keyboard hook on Windows while the shortcut editor is recording, so combinations reserved by the operating system can be captured as well.
