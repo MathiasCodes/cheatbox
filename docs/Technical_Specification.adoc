@@ -72,6 +72,7 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 * When the popup opens, Cheatbox determines the window that was in the foreground: its title, and its application: the process image name on Windows, the window resource class on KDE.
 * The context consists of all environments whose `detect.title` patterns match the title.
   This detects tools that run inside a terminal, such as yazi, whose application is the terminal; the environments that declare the terminal do not belong to the context then.
+  Tools that set no title are detected with a <<shell-title-hook,shell hook>>.
 * Without a title match, the context consists of all environments that declare the application in their `detect` section.
   Only the list of the current platform is used: `detect.windows` on Windows, `detect.kde` on Linux.
   Names are compared case-insensitively.
@@ -83,6 +84,23 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
   While the suggestions are open, the word is not searched for; after `Esc` or a following space it is searched for like any other word.
 * `Backspace` in an empty search field removes the last chip.
 * The version of Cheatbox is shown in a muted style after the search field.
+
+[[shell-title-hook]]
+*Shell hook for terminal tools*:
+
+* Many terminal tools, such as `tail -f` or `less`, set no window title, so the title is still that of the shell while they run.
+* A hook in the user's shell start-up file sets the running command as the window title with the escape sequence OSC 0 (`ESC ] 0 ; title BEL`) just before the command runs; patterns such as `"tail *"` then detect the tool.
+  Cheatbox itself needs no code for this; the window title is the only interface.
+* The hooks for Bash 4.4 or later (including Git Bash) and zsh are documented in the README, for the user to copy; there is no `cheatbox init` command, so the shell does not start Cheatbox at every start-up.
+* Bash uses the `DEBUG` trap and shows `BASH_COMMAND`, the first simple command of the line.
+  `PS0`, which Bash expands after reading a command line and before running it, arms the trap once per command line through an arithmetic assignment that expands to nothing; the first command disarms it.
+  So the commands of `PROMPT_COMMAND`, programmable completion and `bind -x` never set the title.
+  Arming from `PROMPT_COMMAND` instead failed as soon as a later hook, such as zoxide's, was appended to it.
+  The hook needs no subshell, which is slow in Git Bash.
+* zsh uses a `preexec` hook and shows the whole command line.
+* Control characters in the command are replaced by spaces.
+* The hooks do not set a title at the prompt; Git Bash, Arch Linux's `/etc/bash.bashrc` and oh-my-zsh already reset it there, and a title set by the hook would replace the user's own.
+* PowerShell has no hook for now.
 
 *Keys*:
 

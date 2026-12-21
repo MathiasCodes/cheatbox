@@ -63,6 +63,42 @@ Files are reloaded every time the popup opens, so you can also edit them in any 
 The edit window keeps comments and formatting when it saves.
 See the specification for all fields and the key notation.
 
+### Terminal tools
+
+An environment can be detected by the window title with `detect.title`, for example `title = ["Yazi: *"]`.
+Commands that set no title of their own, such as `tail -f` or `less`, need a shell hook that shows the running command as the window title.
+Add it at the end of your shell's start-up file.
+An environment for the tool then declares a matching title pattern, for example `title = ["tail *"]` while `tail -f app.log` runs.
+
+Bash 4.4 or later (`~/.bashrc`, also Git Bash):
+
+```bash
+# Cheatbox: show the running command as the window title
+__cheatbox_title() {
+  [[ $__cheatbox_title_armed ]] || return
+  __cheatbox_title_armed=
+  printf '\e]0;%s\a' "${BASH_COMMAND//[[:cntrl:]]/ }"
+}
+trap __cheatbox_title DEBUG
+PS0+='${PS0:0:$((__cheatbox_title_armed=1, 0))}'
+```
+
+zsh (`~/.zshrc`):
+
+```zsh
+# Cheatbox: show the running command as the window title
+__cheatbox_title() { print -rn -- $'\e]0;'"${1//[[:cntrl:]]/ }"$'\a' }
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec __cheatbox_title
+```
+
+- Bash shows the first command of the line (`git log` in `git log | less`), zsh the whole line.
+- The hook does not reset the title at the prompt.
+  Git Bash, Arch Linux's `/etc/bash.bashrc` and oh-my-zsh do that already; otherwise set a title at the prompt yourself, or a finished tool stays in the title.
+- The bash hook uses the `DEBUG` trap and cannot be combined with other uses of it, such as bash-preexec.
+- In Windows Terminal, the profile setting "Suppress title changes" (`suppressApplicationTitle`) must be off.
+- Tools that set their own title, such as yazi (`Yazi: ~/Downloads`), replace the hook's title and need no hook.
+
 ## Configuration
 
 An optional `config.toml` is read from `%APPDATA%\Cheatbox\` on Windows and `~/.config/cheatbox/` (`$XDG_CONFIG_HOME/cheatbox/`) on Linux:
