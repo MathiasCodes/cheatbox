@@ -21,8 +21,9 @@ Start `cheatbox`, for example at login; it stays in the background with the popu
   On KDE the shortcut is changed in the system settings ("Cheatbox: show popup").
   On KDE an active repeat also resumes redraws if a delayed focus-loss event stopped them; a newly shown or minimised popup still waits for focus before painting.
 - Type to search; several words narrow the result.
-- If the application in the foreground is declared in an environment's `detect` section, the list is restricted to that environment.
-  `Backspace` in the empty search field removes this context filter.
+- The environments whose `detect` section matches the window in the foreground form the context and are shown as chips in front of the search field.
+  Without a search term, only their entries are listed; with one, their matches come first and those of all other environments follow.
+- Type `@` and part of a name to add another environment as a chip; `Backspace` in the empty search field removes the last chip.
 - `Enter` copies the selected command or keys to the clipboard and closes the popup.
 - `Ctrl+E` edits the selected entry, `Ctrl+N` creates a new one in the edit window.
 - `Esc` closes the popup.
