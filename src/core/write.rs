@@ -17,7 +17,7 @@ use super::files::file_name_for_environment;
 use super::keys::normalise_keys;
 use super::model::{Command, Detect, Environment, Os, Shortcut};
 
-/// Field order of an entry, as written by the migration.
+/// Field order of an entry.
 const FIELD_ORDER: [&str; 6] = ["name", "", "category", "description", "os", "keywords"];
 /// Order of the environment settings at the top of a file.
 const SETTINGS_ORDER: [&str; 3] = ["name", "description", "os"];
@@ -753,9 +753,9 @@ fn string_value(text: &str) -> Value {
     value
 }
 
-/// TOML representation of a string, as in the migration: a basic string, a
-/// literal string if the value contains `\` or `"` but no `'` (so commands stay
-/// readable), or a multi-line basic string if the value contains a newline.
+/// TOML representation of a string: a basic string, a literal string if the
+/// value contains `\` or `"` but no `'` (so commands stay readable), or a
+/// multi-line basic string if the value contains a newline.
 fn string_repr(text: &str) -> String {
     if text.contains('\n') {
         return format!("\"\"\"\n{}\"\"\"", escape(text, true));
@@ -1511,7 +1511,7 @@ keywords = ["settings"]
     }
 
     #[test]
-    fn string_repr_matches_migration() {
+    fn string_repr_picks_basic_literal_or_multi_line_string() {
         assert_eq!(string_repr("git status"), r#""git status""#);
         assert_eq!(string_repr("it's"), r#""it's""#);
         assert_eq!(

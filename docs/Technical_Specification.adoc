@@ -7,8 +7,7 @@
 Cheatbox is a personal reference for keyboard shortcuts and shell commands.
 Its single goal is to make looking up an entry as fast as possible, without leaving the application the user is working in.
 
-This document describes the agreed design of the Rust implementation.
-It replaces the earlier terminal UI design and the Go/Wails implementation, which remains available as a reference only.
+This document describes the agreed design of Cheatbox.
 
 == Platforms
 
@@ -236,9 +235,7 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 === Shortcut editor
 
 The shortcut editor is a dedicated input control for the `keys` field.
-It must be at least as comfortable as the Wails implementation.
-
-*Requirements carried over from the Wails implementation*:
+*Recording*:
 
 * Recording starts when the control gets the focus.
 * A pressed combination is captured with its modifiers in the fixed order `Ctrl`, `Alt`, `AltGr`, `Shift`, `Super`.
@@ -251,7 +248,7 @@ It must be at least as comfortable as the Wails implementation.
 * Dead keys are mapped to the key they represent on the active keyboard layout, including the German layout.
 * The recorded keys are shown as key caps while recording.
 
-*New requirements*:
+*Editing*:
 
 * Alternatives (`J / ↓`) can be added to an existing value.
 * Sequences longer than two combinations can be recorded.
@@ -687,7 +684,7 @@ Reading is lenient, and the canonical form is used whenever Cheatbox writes keys
   All fields are compared, as loaded.
 * Updating an entry sets only the fields whose value changed and removes optional fields that are empty; the formatting and trailing comment of a replaced value are kept.
   Keys are written in the canonical form, so saving an unchanged entry rewrites keys that are not canonical.
-* New fields are inserted in the order `name`, `keys` or `command`, `category`, `description`, `os`, `keywords`, as written by the migration.
+* New fields are inserted in the order `name`, `keys` or `command`, `category`, `description`, `os`, `keywords`.
 * Strings are written as basic strings, as literal strings if they contain `\` or `"` but no `'`, and as multi-line basic strings if they contain a line break.
 * A new entry is inserted after the last entry with the same category, or at the end of its list; entries without category count as one category.
   It is preceded by a blank line.
@@ -840,22 +837,6 @@ The following points of the KDE integration are implemented but not yet verified
 * Whether `caption` contains the suffix KWin adds to windows with the same title, such as `<2>`; a pattern ending in a fixed text, such as `"* - Lazygit"`, would then not match.
 
 Accepted KDE residual risk: a temporary regression test reproduced an event ordering in which KWin reports the popup active after a repeated Meta+Y, but a delayed winit `Focused(false)` arrives afterwards. The popup then remains visible while its repaint gate stays closed, so its contents may stop updating until another focus event. This was not observed in the manual KDE tests. Reopening the gate solely from the earlier KWin report could instead present a genuinely minimised Wayland surface before a later focus-loss report arrives. No speculative fix is included; investigate if this symptom occurs in practice.
-
-== Migration from the Go/Wails format
-
-The Go/Wails implementation stores one YAML file per entry in `Commands/` and `Shortcuts/`.
-A one-off migration program converts this data:
-
-* Entries are grouped by `environment`; each group becomes one TOML file.
-* Within a file, entries are ordered by category and name, case-insensitively, with umlauts sorted as their base letters.
-* For shortcuts, `command` becomes `keys`, written in the canonical <<key-notation,key notation>>.
-* Known applications (Firefox, Visual Studio Code, Teams, WezTerm, Kitty) get a `detect` section.
-* `id`, `type` and `modified` are dropped.
-* `tags` become `keywords`.
-* The sample entries from the old agent instructions (`docker-ps.yaml`, `npm-install.yaml`, `vscode-format.yaml`) are not migrated.
-
-The program `cheatbox-migrate` (workspace member `tools/migrate`) writes into an empty target directory and checks the result with the regular loader.
-The result is reviewed as a Git diff in the data repository before the old files are deleted.
 
 == Deferred
 

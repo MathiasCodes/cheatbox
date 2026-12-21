@@ -78,6 +78,3 @@ static_vcruntime = "2.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
-
-[workspace]
-members = [".", "tools/migrate"]

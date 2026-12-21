@@ -160,17 +160,6 @@ The workflow "Release" checks that the tag matches the version, that the commit 
 It tests and builds Windows x64 and Linux x64, checks `cheatbox --version` and the static VC++ runtime, and publishes the release.
 If a run fails, delete the draft release (if any) and the tag (`git push --delete origin v0.2.0`, `git tag -d v0.2.0`), fix the problem and tag again.
 
-## Migration from the YAML format
-
-The earlier Go/Wails version stored one YAML file per entry in `Commands/` and `Shortcuts/`.
-`cheatbox-migrate` converts this data into one TOML file per environment in an empty target directory:
-
-```sh
-cargo run --release -p cheatbox-migrate -- <old data dir> <new data dir>
-```
-
-Review the result before deleting the old files.
-
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

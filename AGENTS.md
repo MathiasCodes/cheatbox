@@ -14,7 +14,6 @@ Read it before changing behaviour, and update it in the same change when behavio
   `display.rs` and `shortcut_editor/recorder.rs` hold GUI-free logic so it can be tested.
 - `src/platform`: `windows`, `linux` (D-Bus, embedded KWin script `kwin_script.js`) and `generic` (fallback), selected by `cfg` in `platform/mod.rs`; all three expose the same API.
   Win32 `unsafe` code lives only in `platform/windows/win32.rs`.
-- `tools/migrate`: workspace member `cheatbox-migrate`, one-off YAML to TOML migration.
 
 ## Decisions and pitfalls
 
