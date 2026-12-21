@@ -23,7 +23,7 @@ It replaces the earlier terminal UI design and the Go/Wails implementation, whic
 |Full support through a KWin script, see <<kde-integration,KDE integration>>.
 
 |Other Wayland desktops
-|Basic support: the user binds a desktop shortcut to `cheatbox show`; no context filter, no window placement.
+|Basic support: the user binds a desktop shortcut to `cheatbox show`; no context, no window placement.
 Cheatbox is not resident there, see <<process-model,process model>>.
 
 |X11
@@ -60,21 +60,28 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
 * Matching ignores case and normalises Unicode, so `offne` finds `Öffne`.
 * The score of an entry is the sum over all words of the best field score; the name counts twice.
 * Without a search term, entries are shown grouped by environment and category, in the order of the data files.
+  With a <<context,context>>, only the entries of its environments are shown.
 * With a search term, entries are shown as a flat list ranked by match quality; entries with the same score keep the order of the list without a search term.
+  With a context, the matching entries of its environments come first; the matching entries of all other environments follow below the heading "Other environments", ranked in the same way.
+  The context gives priority, not a limit, so an entry of another environment is found by typing.
 * Entries whose `os` does not match the current operating system are never shown.
 
-*Context filter*:
+[[context]]
+*Context*:
 
 * When the popup opens, Cheatbox determines the window that was in the foreground: its title, and its application: the process image name on Windows, the window resource class on KDE.
-* The list is restricted to the first environment, in the order of the data files, whose `detect.title` patterns match the title.
-  This detects tools that run inside a terminal, such as yazi, whose application is the terminal.
-* Without a title match, the list is restricted to the first environment that declares the application in its `detect` section.
+* The context consists of all environments whose `detect.title` patterns match the title.
+  This detects tools that run inside a terminal, such as yazi, whose application is the terminal; the environments that declare the terminal do not belong to the context then.
+* Without a title match, the context consists of all environments that declare the application in their `detect` section.
   Only the list of the current platform is used: `detect.windows` on Windows, `detect.kde` on Linux.
   Names are compared case-insensitively.
-* There is at most one context.
-* The active context is shown as a chip in front of the search field.
+  For example, the environments of the terminal, of shell commands and of Git can all declare the terminal application.
+* Each environment of the context is shown as a chip in front of the search field, in the order of the data files.
+  If the chips do not fit, the last ones are combined into one chip such as "+2", whose tooltip names them.
+* A search word that starts with `@` selects an environment instead of searching.
+  The popup suggests the environments outside the context whose names contain the typed text; `↑` and `↓` move through the suggestions, `Enter` or `Tab` adds the chosen environment as a chip and removes the word, `Esc` closes the suggestions.
+* `Backspace` in an empty search field removes the last chip.
 * The version of Cheatbox is shown in a muted style after the search field.
-* `Backspace` in an empty search field removes the context filter.
 
 *Keys*:
 
@@ -94,14 +101,19 @@ A double click on a row does the same.
 |Open the selected entry in the edit window.
 
 |`Ctrl+N`
-|Open the edit window with a new entry in the current context.
-The environment is that of the context chip, else that of the selected entry; the type is that of the selected entry, else shortcut.
+|Open the edit window with a new entry.
+With exactly one chip, the environment is that of the chip; otherwise the environment field is empty and suggests the environments of the context first.
+The type is that of the selected entry, else shortcut.
 
 |`Ctrl+Shift+E`
-|Open the settings of the environment of the context chip, else that of the selected entry, in the edit window.
+|With exactly one chip, open the settings of its environment in the edit window; otherwise open the settings of a new environment.
+The selected entry never determines the environment, so an environment cannot be changed by accident.
+
+|`@` (search field)
+|Select an environment for the context; see <<context,context>>.
 
 |`Backspace` (empty search)
-|Remove the context filter.
+|Remove the last chip.
 
 |`Esc`
 |Close the popup.
@@ -130,6 +142,7 @@ It is used to create, edit, duplicate and delete entries, and to edit the settin
 *Fields*:
 
 * Environment: choose an existing environment or enter a new one; a new environment creates a new data file.
+  The field comes first and is set apart from the fields of the entry, because it determines the file the entry is saved in.
 * Type: shortcut or command; fixed once the entry exists.
 * Name, description, category, operating system, keywords.
 * Keys (shortcut editor) or command (text field).
@@ -149,7 +162,10 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
   The first frame is painted right after the window is created, because Windows sends no `WM_PAINT` to a hidden window.
   The popup is hidden as soon as the edit window is shown, so the focus moves directly from one to the other.
 * The environment field accepts an existing environment (compared case-insensitively) or a new name; for a new name the window shows the file name it will be saved as.
+  For an existing environment it shows the file and the number of entries in a muted style, for example "firefox.toml · 42 entries", and a button "Environment settings" that opens the settings of the environment; with unsaved changes it asks whether to discard them.
+  For a new name, a hint says that the detection can be set up in the environment settings after saving.
 * The environment and category fields suggest the existing environments and the categories of the chosen environment that contain the typed text; `↓` shows all of them.
+  The environments of the popup's context are suggested first.
   `↑` and `↓` move through the suggestions, `Enter` or `Tab` takes one, `Esc` closes the list; free text is accepted.
 * Keywords are entered comma-separated.
 * Buttons: Duplicate and Delete on the left, Save (also `Ctrl+S`) and Close (also `Esc`) on the right.
@@ -169,6 +185,10 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
 
 * With `Ctrl+Shift+E` in the popup, the edit window shows the settings of an environment instead of an entry; its title is "Cheatbox – Environment".
   Opening it while the window has unsaved changes asks whether to discard them, as for an entry.
+* Below the title, the file and the number of entries of the environment are shown in a muted style, for example "firefox.toml · 42 entries".
+* With no chip or several chips in the popup, `Ctrl+Shift+E` shows the settings of a new environment; the title is "Cheatbox – New environment".
+  All fields are empty, "Add current" works as for an existing environment, and Delete is disabled with a tooltip saying why.
+  Saving creates a new data file without entries.
 * Fields: name, description, operating system, and the lists of the `detect` section: Windows applications (`detect.windows`), KDE window classes (`detect.kde`) and window titles (`detect.title`).
   The lists of both platforms are shown on every platform.
 * The operating system is the default for entries without their own; its hint says so, because entries of the other operating system disappear from the list.
@@ -178,6 +198,7 @@ Saving writes only the affected entry; see <<writing-files,writing data files>>.
   A title is added as it is, so it usually needs a `*` in place of its changing part.
 * The name is required and must differ from the names of all other environments, compared case-insensitively.
   Renaming an environment does not rename its file.
+  While the name differs from the saved one, a hint below the field says so, for example "Renames the environment of all 42 entries; the file stays firefox.toml."
 * Empty rows are ignored when saving.
 * Buttons: Delete on the left, Save (also `Ctrl+S`) and Close (also `Esc`) on the right; environments cannot be duplicated in the edit window.
 * Saving writes only the settings; see <<writing-files,writing data files>>.
@@ -574,6 +595,14 @@ An entry without `os` applies to all operating systems.
 
 Entries that differ between operating systems exist once per operating system, each with its own `os`.
 
+*Organising shell commands*:
+
+* Environments group entries by application or tool, not by shell.
+  Commands that work the same in Bash, Git Bash and zsh belong to the environment of their tool or topic, for example "Git" or "Shell".
+* Such an environment declares the terminal applications in its `detect` section, so it belongs to the <<context,context>> of every terminal window together with the environment of the terminal itself.
+* For a command, `os` is the operating system the shell runs on; Git Bash counts as Windows.
+* A shell with its own syntax, such as PowerShell, has its own environment.
+
 === Validation
 
 * Unknown fields are errors, so typing mistakes are not silently ignored.
@@ -647,7 +676,7 @@ Reading is lenient, and the canonical form is used whenever Cheatbox writes keys
 * Moving an entry to another environment inserts it into the target file and then deletes it from the source file; the source entry is checked before inserting.
 * A new environment gets a new file named after the environment in lower case, with spaces replaced by hyphens and characters invalid in file names removed.
   Saving fails if the file exists.
-  The file contains the `name` and the entry.
+  The file contains the `name` and the entry, or, when created in the environment settings, the settings without entries.
 * A file with CRLF line endings keeps them for new content.
 * Files are written to a temporary file in the same directory and then renamed, so a crash cannot leave a half-written file.
   The temporary file does not end with `.toml`, so the loader ignores it if it is left behind.
