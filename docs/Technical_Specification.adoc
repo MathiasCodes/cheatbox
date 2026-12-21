@@ -796,7 +796,6 @@ Default features are off; only `freedesktop` and `coinit_apartmentthreaded` are 
 == Design decisions
 
 The following decisions are based on spikes on Windows 11 and on Arch Linux with KDE Plasma 6 on Wayland, both with a German keyboard layout.
-The spike programs are kept on the branch `spike/windows-popup` and are not part of the product.
 
 *Showing the popup with Win32 calls*:
 Toggling the popup with egui viewport commands works, but the popup gets the focus only about 110 ms after the hotkey, because eframe applies the command at the end of a delayed UI pass.
