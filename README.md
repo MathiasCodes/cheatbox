@@ -117,11 +117,11 @@ The Linux archive also carries the desktop entries and the icon below `share/`, 
 The Windows executable needs no VC++ Redistributable; the Linux executable is built on Ubuntu 24.04 and needs glibc 2.39 or later.
 
 Install and update it with `install-tool` from [release-tools](https://github.com/MathiasCodes/release-tools), per user and without admin rights; it checks the SHA-256 digest.
-The repository is private, so `install-tool` needs a token: `GH_TOKEN`, `GITHUB_TOKEN` or the one Git Credential Manager stores for `github.com`.
+While the repository is private, `install-tool` needs a token: `GH_TOKEN`, `GITHUB_TOKEN` or the one Git Credential Manager stores for `github.com`.
 
 ```sh
-./install-tool.sh MathiasCodes/cheatbox-rust             # latest release
-./install-tool.sh --restart MathiasCodes/cheatbox-rust   # update and restart a running Cheatbox
+./install-tool.sh MathiasCodes/cheatbox             # latest release
+./install-tool.sh --restart MathiasCodes/cheatbox   # update and restart a running Cheatbox
 ./install-tool.sh --from-file target/docker-windows/release/cheatbox.exe   # local build
 ```
 
