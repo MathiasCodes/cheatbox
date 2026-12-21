@@ -5,16 +5,18 @@ use std::path::{Path, PathBuf};
 
 use cheatbox::core::{
     Detect, Environment, EnvironmentLocation, EnvironmentValues, Foreground, Os, WriteError,
-    delete_environment, update_environment,
+    create_environment_from_settings, delete_environment, file_name_for_environment,
+    update_environment,
 };
-use egui::{Align, Button, Id, Layout, TextEdit, Ui, vec2};
+use egui::{Align, Button, Id, Layout, RichText, TextEdit, Ui, vec2};
 
-use super::display::short_path;
+use super::display::{entries_of, entry_count, short_path};
 use super::edit_window::{ALL, DESCRIPTION, LINUX, NAME, OPERATING_SYSTEM, REQUIRED, WINDOWS};
 use super::{theme, widgets};
 use crate::platform;
 
 const NAME_TAKEN: &str = "Another environment has this name";
+const NOT_SAVED: &str = "the environment has not been saved yet";
 const OS_HINT: &str =
     "Default for entries without their own; entries of the other system are not shown";
 const WINDOWS_APPLICATIONS: &str = "Windows applications";
@@ -39,6 +41,31 @@ fn add_current_hint(value: &str) -> String {
     format!("Add “{value}” from the window that was in the foreground")
 }
 
+/// The file and the number of entries of an environment, for example
+/// "firefox.toml · 42 entries".
+pub(super) fn file_and_entries(environment: &Environment, data_dir: &Path) -> String {
+    format!(
+        "{} · {}",
+        short_path(&environment.source, data_dir),
+        entry_count(environment)
+    )
+}
+
+pub(super) fn new_file_hint(file_name: &str) -> String {
+    format!("New environment, saved as {file_name}")
+}
+
+/// The hint while the name of `environment`, stored in `file`, differs from the
+/// saved one.
+fn rename_hint(environment: &Environment, file: &str) -> String {
+    let entries = match entries_of(environment) {
+        0 => "the environment".to_string(),
+        1 => "the environment of its entry".to_string(),
+        count => format!("the environment of all {count} entries"),
+    };
+    format!("Renames {entries}; the file stays {file}.")
+}
+
 /// The question that confirms deleting environment `name` with `entries`
 /// entries, stored in `file`.
 fn delete_question(name: &str, entries: usize, file: &str) -> String {
@@ -53,12 +80,35 @@ fn delete_question(name: &str, entries: usize, file: &str) -> String {
 /// What to open in the edit window's environment settings.
 pub struct EnvironmentRequest {
     pub data_dir: PathBuf,
-    /// The environment as loaded by the popup.
-    pub environment: Environment,
+    /// The environment as loaded by the popup; `None` for a new environment.
+    pub environment: Option<Environment>,
     /// Names of all other environments, for the uniqueness check.
     pub other_names: Vec<String>,
     /// The window that was in the foreground when the popup opened.
     pub foreground: Option<Foreground>,
+}
+
+impl EnvironmentRequest {
+    /// Request for the settings of `environments[index]`, or of a new environment
+    /// if `index` is `None`.
+    pub fn new(
+        data_dir: &Path,
+        environments: &[Environment],
+        index: Option<usize>,
+        foreground: Option<Foreground>,
+    ) -> Self {
+        EnvironmentRequest {
+            data_dir: data_dir.to_path_buf(),
+            environment: index.and_then(|index| environments.get(index)).cloned(),
+            other_names: environments
+                .iter()
+                .enumerate()
+                .filter(|&(other, _)| Some(other) != index)
+                .map(|(_, other)| other.name.clone())
+                .collect(),
+            foreground,
+        }
+    }
 }
 
 /// Why the settings were not saved.
@@ -131,8 +181,10 @@ struct Form {
 /// State of the environment settings.
 pub struct EnvironmentEditor {
     os: Os,
-    /// The environment as loaded, for the checks before saving or deleting.
-    environment: Environment,
+    data_dir: PathBuf,
+    /// The environment as loaded, for the checks before saving or deleting;
+    /// `None` for a new environment.
+    environment: Option<Environment>,
     other_names: Vec<String>,
     foreground: Option<Foreground>,
     form: Form,
@@ -145,14 +197,23 @@ pub struct EnvironmentEditor {
 impl EnvironmentEditor {
     pub fn new(request: EnvironmentRequest) -> Self {
         let environment = request.environment;
-        let form = Form {
-            name: environment.name.clone(),
-            description: environment.description.clone().unwrap_or_default(),
-            os: environment.os,
-            detect: environment.detect.clone(),
+        let form = match &environment {
+            Some(environment) => Form {
+                name: environment.name.clone(),
+                description: environment.description.clone().unwrap_or_default(),
+                os: environment.os,
+                detect: environment.detect.clone(),
+            },
+            None => Form {
+                name: String::new(),
+                description: String::new(),
+                os: None,
+                detect: Detect::default(),
+            },
         };
         EnvironmentEditor {
             os: Os::current(),
+            data_dir: request.data_dir,
             environment,
             other_names: request.other_names,
             foreground: request.foreground,
@@ -167,16 +228,54 @@ impl EnvironmentEditor {
         self.form != self.initial
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
-        let name_id = Id::unique("environment_name");
-        let response = widgets::form_field(ui, NAME, None, self.name_error, |ui, label| {
-            ui.add(
-                TextEdit::singleline(&mut self.form.name)
-                    .id(name_id)
-                    .desired_width(f32::INFINITY),
+    /// Whether the settings are those of a new environment.
+    pub fn is_new(&self) -> bool {
+        self.environment.is_none()
+    }
+
+    /// The muted line below the title: the file and the number of entries, or
+    /// the file a new environment is saved as.
+    fn file_line(&self) -> Option<String> {
+        match &self.environment {
+            Some(environment) => Some(file_and_entries(environment, &self.data_dir)),
+            None => {
+                let name = self.form.name.trim();
+                (!name.is_empty()).then(|| new_file_hint(&file_name_for_environment(name)))
+            }
+        }
+    }
+
+    /// The hint below the name while it differs from the saved one.
+    fn name_hint(&self) -> Option<String> {
+        let environment = self.environment.as_ref()?;
+        (self.form.name.trim() != environment.name).then(|| {
+            rename_hint(
+                environment,
+                &short_path(&environment.source, &self.data_dir),
             )
-            .labelled_by(label)
-        });
+        })
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui) {
+        if let Some(line) = self.file_line() {
+            ui.label(RichText::new(line).small().weak());
+        }
+        let name_id = Id::unique("environment_name");
+        let name_hint = self.name_hint();
+        let response = widgets::form_field(
+            ui,
+            NAME,
+            name_hint.as_deref(),
+            self.name_error,
+            |ui, label| {
+                ui.add(
+                    TextEdit::singleline(&mut self.form.name)
+                        .id(name_id)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(label)
+            },
+        );
         if response.changed() {
             self.name_error = None;
         }
@@ -311,25 +410,32 @@ impl EnvironmentEditor {
             os: self.form.os,
             detect: self.form.detect.clone(),
         };
-        let location = EnvironmentLocation::of(&self.environment);
-        update_environment(&location, &values).map_err(SettingsError::Write)
+        match &self.environment {
+            Some(environment) => update_environment(&EnvironmentLocation::of(environment), &values),
+            None => create_environment_from_settings(&self.data_dir, &values).map(|_| ()),
+        }
+        .map_err(SettingsError::Write)
     }
 
     /// The question that confirms deleting the environment, naming its entries
-    /// and its file.
-    pub fn delete_question(&self, data_dir: &Path) -> String {
-        let environment = &self.environment;
-        delete_question(
+    /// and its file; `None` for a new environment.
+    pub fn delete_question(&self) -> Option<String> {
+        let environment = self.environment.as_ref()?;
+        Some(delete_question(
             &environment.name,
-            environment.shortcuts.len() + environment.commands.len(),
-            &short_path(&environment.source, data_dir),
-        )
+            entries_of(environment),
+            &short_path(&environment.source, &self.data_dir),
+        ))
     }
 
     /// Moves the data file of the environment to the trash, unless the
-    /// environment has changed on disk since it was loaded.
+    /// environment has changed on disk since it was loaded; fails for a new
+    /// environment, which has no file yet.
     pub fn delete(&self) -> Result<(), WriteError> {
-        delete_environment(&self.environment, platform::move_to_trash)
+        match &self.environment {
+            Some(environment) => delete_environment(environment, platform::move_to_trash),
+            None => Err(WriteError::Invalid(NOT_SAVED.to_string())),
+        }
     }
 }
 
@@ -340,7 +446,7 @@ mod tests {
     fn request(foreground: Option<Foreground>) -> EnvironmentRequest {
         EnvironmentRequest {
             data_dir: PathBuf::from("."),
-            environment: Environment {
+            environment: Some(Environment {
                 name: "yazi".to_string(),
                 source: PathBuf::from("yazi.toml"),
                 detect: Detect {
@@ -348,7 +454,7 @@ mod tests {
                     ..Detect::default()
                 },
                 ..Environment::default()
-            },
+            }),
             other_names: vec!["Kitty".to_string()],
             foreground,
         }
@@ -404,11 +510,55 @@ mod tests {
         assert!(delete_question("Yazi", 1, "yazi.toml").contains("‘Yazi’ and its entry?"));
         assert!(delete_question("Yazi", 42, "yazi.toml").contains("‘Yazi’ and its 42 entries?"));
         let mut request = request(None);
-        request.environment.source = PathBuf::from("/data/yazi.toml");
+        request.data_dir = PathBuf::from("/data");
+        if let Some(environment) = &mut request.environment {
+            environment.source = PathBuf::from("/data/yazi.toml");
+        }
         let editor = EnvironmentEditor::new(request);
         assert_eq!(
-            editor.delete_question(Path::new("/data")),
-            delete_question("yazi", 0, "yazi.toml")
+            editor.delete_question(),
+            Some(delete_question("yazi", 0, "yazi.toml"))
+        );
+    }
+
+    #[test]
+    fn new_environment_starts_empty_and_names_its_file() {
+        let environments = [Environment {
+            name: "Kitty".to_string(),
+            ..Environment::default()
+        }];
+        let request = EnvironmentRequest::new(Path::new("."), &environments, None, None);
+        assert_eq!(request.other_names, ["Kitty"]);
+        let mut editor = EnvironmentEditor::new(request);
+        assert!(editor.is_new());
+        assert!(!editor.is_dirty());
+        assert_eq!(editor.file_line(), None);
+        assert_eq!(editor.delete_question(), None);
+        editor.form.name = "Lazy Git".to_string();
+        assert_eq!(
+            editor.file_line().as_deref(),
+            Some("New environment, saved as lazy-git.toml")
+        );
+        assert_eq!(editor.name_hint(), None);
+    }
+
+    #[test]
+    fn renaming_shows_a_hint() {
+        let mut editor = EnvironmentEditor::new(request(None));
+        assert_eq!(editor.file_line().as_deref(), Some("yazi.toml · 0 entries"));
+        assert_eq!(editor.name_hint(), None);
+        editor.form.name = "Yazi 2".to_string();
+        assert_eq!(
+            editor.name_hint().as_deref(),
+            Some("Renames the environment; the file stays yazi.toml.")
+        );
+        let environment = Environment {
+            commands: vec![Default::default(); 2],
+            ..Environment::default()
+        };
+        assert_eq!(
+            rename_hint(&environment, "x.toml"),
+            "Renames the environment of all 2 entries; the file stays x.toml."
         );
     }
 

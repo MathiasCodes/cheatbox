@@ -16,6 +16,17 @@ pub enum EntryRef {
     Command { environment: usize, index: usize },
 }
 
+impl EntryRef {
+    /// Index of the entry's environment.
+    pub fn environment(self) -> usize {
+        match self {
+            EntryRef::Shortcut { environment, .. } | EntryRef::Command { environment, .. } => {
+                environment
+            }
+        }
+    }
+}
+
 /// Entries of one environment and category, as a range of [`EntryList::entries`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
@@ -32,13 +43,13 @@ pub struct EntryList {
 }
 
 /// Groups the entries applying to `os` by environment and category, restricted to
-/// the environment with the index `context`, if given. Environments keep their
-/// order; categories appear in the order of their first entry (shortcuts before
-/// commands) and entries keep their file order.
-pub fn group_entries(environments: &[Environment], os: Os, context: Option<usize>) -> EntryList {
+/// the environments with the indices in `context`, unless it is empty.
+/// Environments keep their order; categories appear in the order of their first
+/// entry (shortcuts before commands) and entries keep their file order.
+pub fn group_entries(environments: &[Environment], os: Os, context: &[usize]) -> EntryList {
     let mut list = EntryList::default();
     for (env_index, environment) in environments.iter().enumerate() {
-        if context.is_some_and(|context| context != env_index) {
+        if !context.is_empty() && !context.contains(&env_index) {
             continue;
         }
         let mut groups: Vec<(Option<&str>, Vec<EntryRef>)> = Vec::new();
@@ -100,17 +111,115 @@ fn entry_fields(environments: &[Environment], entry: EntryRef, os: Os) -> Vec<Fi
     }
 }
 
+/// The search results: the matches of the context first, then those of the
+/// other environments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchResult {
+    pub entries: Vec<EntryRef>,
+    /// Index into `entries` of the first match of another environment, if the
+    /// context is not empty and there is such a match.
+    pub others: Option<usize>,
+}
+
 /// The `entries` matching `query`, ranked by score; equal scores keep their order.
+/// The matches of the environments in `context` come first, ranked among
+/// themselves, then those of all other environments.
 pub fn search_entries(
     environments: &[Environment],
     entries: &[EntryRef],
+    context: &[usize],
     query: &Query,
     searcher: &mut Searcher,
     os: Os,
-) -> Vec<EntryRef> {
-    rank(entries.iter().copied(), |&entry| {
-        searcher.score(query, &entry_fields(environments, entry, os))
-    })
+) -> SearchResult {
+    let (in_context, others): (Vec<EntryRef>, Vec<EntryRef>) = entries
+        .iter()
+        .copied()
+        .partition(|entry| context.contains(&entry.environment()));
+    let mut score =
+        |entry: &EntryRef| searcher.score(query, &entry_fields(environments, *entry, os));
+    let mut result = rank(in_context, &mut score);
+    let others = rank(others, &mut score);
+    let start = result.len();
+    result.extend(others);
+    SearchResult {
+        others: (!context.is_empty() && result.len() > start).then_some(start),
+        entries: result,
+    }
+}
+
+/// Prefix of a search word that selects an environment.
+pub const ENVIRONMENT_PREFIX: char = '@';
+
+/// The text after `@` of the last word of `search`, if that word selects an
+/// environment and is still being typed (no white space after it).
+pub fn environment_word(search: &str) -> Option<&str> {
+    if search.ends_with(char::is_whitespace) {
+        return None;
+    }
+    search
+        .split_whitespace()
+        .next_back()?
+        .strip_prefix(ENVIRONMENT_PREFIX)
+}
+
+/// `search` without its last word, which chooses an environment.
+pub fn without_environment_word(search: &str) -> String {
+    let end = search
+        .trim_end()
+        .char_indices()
+        .rfind(|&(_, c)| c.is_whitespace())
+        .map_or(0, |(index, c)| index + c.len_utf8());
+    search[..end].to_string()
+}
+
+/// Indices of the environments outside `context` whose names contain `text`,
+/// ignoring case, in data order.
+pub fn environment_suggestions(
+    environments: &[Environment],
+    context: &[usize],
+    text: &str,
+) -> Vec<usize> {
+    let text = text.to_lowercase();
+    environments
+        .iter()
+        .enumerate()
+        .filter(|(index, environment)| {
+            !context.contains(index) && environment.name.to_lowercase().contains(&text)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// How many chips of `widths` fit into `budget`, together with the chip for the
+/// hidden ones, whose width for `hidden` chips is `more_width(hidden)`.
+pub fn fitting_chips(widths: &[f32], more_width: impl Fn(usize) -> f32, budget: f32) -> usize {
+    let mut shown: f32 = widths.iter().sum();
+    for count in (0..=widths.len()).rev() {
+        let hidden = widths.len() - count;
+        let more = if hidden > 0 { more_width(hidden) } else { 0.0 };
+        if shown + more <= budget {
+            return count;
+        }
+        if count > 0 {
+            shown -= widths[count - 1];
+        }
+    }
+    0
+}
+
+/// Number of shortcuts and commands of an environment.
+pub fn entries_of(environment: &Environment) -> usize {
+    environment.shortcuts.len() + environment.commands.len()
+}
+
+/// Number of entries of an environment, as shown with its file, for example
+/// "42 entries".
+pub fn entry_count(environment: &Environment) -> String {
+    match entries_of(environment) {
+        1 => "1 entry".to_string(),
+        count => format!("{count} entries"),
+    }
 }
 
 /// Name of an entry.
@@ -313,7 +422,7 @@ mod tests {
                 ..Environment::default()
             },
         ];
-        let list = group_entries(&environments, Os::Linux, None);
+        let list = group_entries(&environments, Os::Linux, &[]);
         assert_eq!(
             groups(&list),
             [
@@ -373,7 +482,7 @@ mod tests {
                 ..Environment::default()
             },
         ];
-        let list = group_entries(&environments, Os::Linux, None);
+        let list = group_entries(&environments, Os::Linux, &[]);
         assert_eq!(
             list.entries,
             [
@@ -389,9 +498,7 @@ mod tests {
         );
         assert_eq!(groups(&list), [(0, None, 2)]);
         assert_eq!(
-            group_entries(&environments, Os::Windows, None)
-                .entries
-                .len(),
+            group_entries(&environments, Os::Windows, &[]).entries.len(),
             3
         );
     }
@@ -404,7 +511,7 @@ mod tests {
             ..Environment::default()
         }];
         assert_eq!(
-            groups(&group_entries(&environments, Os::Linux, None)),
+            groups(&group_entries(&environments, Os::Linux, &[])),
             [(0, None, 2)]
         );
     }
@@ -457,21 +564,75 @@ mod tests {
     #[test]
     fn context_restricts_to_one_environment() {
         let environments = sample();
-        let list = group_entries(&environments, Os::Linux, Some(1));
+        let list = group_entries(&environments, Os::Linux, &[1]);
         assert_eq!(list.entries, [SWITCH]);
         assert_eq!(groups(&list), [(1, None, 1)]);
     }
 
-    fn search(query: &str, entries: &[EntryRef]) -> Vec<EntryRef> {
+    fn search_in(query: &str, entries: &[EntryRef], context: &[usize]) -> SearchResult {
         let environments = sample();
         let mut searcher = Searcher::default();
         search_entries(
             &environments,
             entries,
+            context,
             &Query::new(query),
             &mut searcher,
             Os::Windows,
         )
+    }
+
+    fn search(query: &str, entries: &[EntryRef]) -> Vec<EntryRef> {
+        let result = search_in(query, entries, &[]);
+        assert_eq!(result.others, None);
+        result.entries
+    }
+
+    #[test]
+    fn search_puts_context_matches_first() {
+        let all = [CLOSE_TAB, ADD_ONS, SWITCH];
+        // Without context, the name match of the shortcut ranks first.
+        let result = search_in("close tab", &all, &[1]);
+        assert_eq!(result.entries, [SWITCH, CLOSE_TAB]);
+        assert_eq!(result.others, Some(1));
+        let result = search_in("add-ons", &all, &[1]);
+        assert_eq!(result.entries, [ADD_ONS]);
+        assert_eq!(result.others, Some(0));
+        let result = search_in("git", &all, &[1]);
+        assert_eq!(result.entries, [SWITCH]);
+        assert_eq!(result.others, None);
+    }
+
+    #[test]
+    fn environment_word_is_the_last_word_being_typed() {
+        assert_eq!(environment_word("@gi"), Some("gi"));
+        assert_eq!(environment_word("close @"), Some(""));
+        assert_eq!(environment_word("@git "), None);
+        assert_eq!(environment_word("close"), None);
+        assert_eq!(environment_word(""), None);
+        assert_eq!(without_environment_word("close @gi"), "close ");
+        assert_eq!(without_environment_word("close\u{a0}@gi"), "close\u{a0}");
+        assert_eq!(without_environment_word("@gi"), "");
+    }
+
+    #[test]
+    fn chips_fit_with_the_chip_for_hidden_ones() {
+        let more = |_| 2.0;
+        assert_eq!(fitting_chips(&[3.0, 3.0, 3.0], more, 9.0), 3);
+        assert_eq!(fitting_chips(&[3.0, 3.0, 3.0], more, 8.9), 2);
+        assert_eq!(fitting_chips(&[3.0, 3.0, 3.0], more, 7.9), 1);
+        assert_eq!(fitting_chips(&[3.0, 3.0, 3.0], more, 1.0), 0);
+        assert_eq!(fitting_chips(&[], more, 0.0), 0);
+    }
+
+    #[test]
+    fn suggests_environments_outside_the_context() {
+        let environments = sample();
+        assert_eq!(environment_suggestions(&environments, &[], "i"), [0, 1]);
+        assert_eq!(environment_suggestions(&environments, &[0], ""), [1]);
+        assert_eq!(environment_suggestions(&environments, &[], "GIT"), [1]);
+        assert_eq!(entry_count(&environments[0]), "2 entries");
+        assert_eq!(entry_count(&environments[1]), "1 entry");
     }
 
     #[test]

@@ -313,6 +313,25 @@ pub fn create_environment(
     Ok(path)
 }
 
+/// Creates the data file of a new environment with the settings `values` and
+/// without entries in `dir`; fails if the file exists. Returns the path of the
+/// new file.
+pub fn create_environment_from_settings(
+    dir: &Path,
+    values: &EnvironmentValues,
+) -> Result<PathBuf, WriteError> {
+    let values = prepare_environment(values)?;
+    let path = dir.join(file_name_for_environment(&values.name));
+    if path.exists() {
+        return Err(WriteError::Exists { path });
+    }
+    let mut doc = DocumentMut::new();
+    apply_settings(&mut doc, &values);
+    apply_detect(&mut doc, &path, &values.detect)?;
+    write_document(&path, &doc, LineEnding::Lf)?;
+    Ok(path)
+}
+
 /// Updates the settings of an environment in place: only changed values are set
 /// or removed, the entries and the formatting of everything else are kept.
 pub fn update_environment(
@@ -325,6 +344,13 @@ pub fn update_environment(
     if EnvironmentValues::from(&current) != location.original {
         return Err(changed(&location.path));
     }
+    apply_settings(&mut doc, &values);
+    apply_detect(&mut doc, &location.path, &values.detect)?;
+    write_document(&location.path, &doc, line_ending)
+}
+
+/// Sets `name`, `description` and `os` at the top of the file; see [`apply_fields`].
+fn apply_settings(doc: &mut DocumentMut, values: &EnvironmentValues) {
     let settings = [
         ("name", Some(Desired::Text(&values.name))),
         (
@@ -334,8 +360,6 @@ pub fn update_environment(
         ("os", values.os.map(|os| Desired::Text(os.name()))),
     ];
     apply_fields(doc.as_table_mut(), &settings, &SETTINGS_ORDER);
-    apply_detect(&mut doc, &location.path, &values.detect)?;
-    write_document(&location.path, &doc, line_ending)
 }
 
 /// Deletes the data file of an environment by passing it to `remove`, such as a
@@ -1299,6 +1323,34 @@ keywords = ["settings"]
         );
         let env = environment(&dir, "Visual Studio Code");
         assert_eq!(env.shortcuts[0].keys, "Alt + Shift + F");
+    }
+
+    #[test]
+    fn creates_new_environment_file_from_settings() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let values = EnvironmentValues {
+            name: " Lazygit ".to_string(),
+            description: Some(" ".to_string()),
+            os: None,
+            detect: Detect {
+                title: vec!["* - Lazygit".to_string(), " ".to_string()],
+                ..Detect::default()
+            },
+        };
+        let path = create_environment_from_settings(dir.path(), &values).unwrap();
+        assert_eq!(path, dir.path().join("lazygit.toml"));
+        assert_eq!(
+            read(&dir, "lazygit.toml"),
+            "name = \"Lazygit\"\n\n[detect]\ntitle = [\"* - Lazygit\"]\n"
+        );
+        let env = environment(&dir, "Lazygit");
+        assert!(env.shortcuts.is_empty() && env.commands.is_empty());
+
+        let error = create_environment_from_settings(dir.path(), &values).unwrap_err();
+        assert!(matches!(error, WriteError::Exists { .. }), "{error}");
+        let values = EnvironmentValues::default();
+        let error = create_environment_from_settings(dir.path(), &values).unwrap_err();
+        assert!(matches!(error, WriteError::Invalid(_)), "{error}");
     }
 
     #[test]

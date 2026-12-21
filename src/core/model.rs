@@ -146,25 +146,27 @@ impl Environment {
     }
 }
 
-/// Index of the environment that `foreground` selects as context: the first whose
-/// title patterns match the title, else the first that names the application.
-pub fn context_of(environments: &[Environment], os: Os, foreground: &Foreground) -> Option<usize> {
-    let by_title = || {
+/// Indices of the environments that `foreground` selects as context, in data
+/// order: all whose title patterns match the title, else all that name the
+/// application.
+pub fn context_of(environments: &[Environment], os: Os, foreground: &Foreground) -> Vec<usize> {
+    let matching = |detects: &dyn Fn(&Environment) -> bool| -> Vec<usize> {
         environments
             .iter()
-            .position(|environment| environment.detects_title(&foreground.title))
+            .enumerate()
+            .filter(|(_, environment)| detects(environment))
+            .map(|(index, _)| index)
+            .collect()
     };
-    let by_application = || {
-        environments
-            .iter()
-            .position(|environment| environment.detects(os, &foreground.application))
+    let by_title = if foreground.title.is_empty() {
+        Vec::new()
+    } else {
+        matching(&|environment| environment.detects_title(&foreground.title))
     };
-    let title = (!foreground.title.is_empty()).then(by_title).flatten();
-    title.or_else(|| {
-        (!foreground.application.is_empty())
-            .then(by_application)
-            .flatten()
-    })
+    if !by_title.is_empty() || foreground.application.is_empty() {
+        return by_title;
+    }
+    matching(&|environment| environment.detects(os, &foreground.application))
 }
 
 /// Whether `pattern` matches the whole of `title`, ignoring case; `*` stands for
@@ -338,22 +340,24 @@ mod tests {
         let context = |application, title| {
             context_of(&environments, Os::Linux, &foreground(application, title))
         };
-        assert_eq!(context("kitty", "Yazi: ~"), Some(1));
-        assert_eq!(context("kitty", "~/src"), Some(0));
-        assert_eq!(context("", "Yazi: ~"), Some(1));
-        assert_eq!(context("firefox", "Mozilla Firefox"), None);
-        assert_eq!(context("", ""), None);
+        assert_eq!(context("kitty", "Yazi: ~"), [1]);
+        assert_eq!(context("kitty", "~/src"), [0]);
+        assert_eq!(context("", "Yazi: ~"), [1]);
+        assert_eq!(context("firefox", "Mozilla Firefox"), []);
+        assert_eq!(context("", ""), []);
     }
 
     #[test]
-    fn context_takes_the_first_matching_environment() {
+    fn context_takes_all_matching_environments() {
         let environments = [
-            detecting("First", &["kitty"], &["* - Lazygit"]),
-            detecting("Second", &["kitty"], &["*"]),
+            detecting("Kitty", &["kitty"], &[]),
+            detecting("Lazygit", &[], &["* - Lazygit"]),
+            detecting("Shell", &["kitty", "konsole"], &[]),
+            detecting("Git", &["kitty"], &["*Lazygit*"]),
         ];
         let context = |title| context_of(&environments, Os::Linux, &foreground("kitty", title));
-        assert_eq!(context("repo - Lazygit"), Some(0));
-        assert_eq!(context("other"), Some(1));
+        assert_eq!(context("repo - Lazygit"), [1, 3]);
+        assert_eq!(context("~/src"), [0, 2, 3]);
     }
 
     #[test]

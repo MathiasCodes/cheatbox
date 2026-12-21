@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use cheatbox::core::{
-    EntryKind, EntryLocation, EntryValues, Environment, Os, Target, WriteError, delete_entry,
-    file_name_for_environment, save_entry,
+    EntryKind, EntryLocation, EntryValues, Environment, Foreground, Os, Target, WriteError,
+    delete_entry, file_name_for_environment, save_entry,
 };
 use egui::{Align, Button, Frame, Id, Key, Layout, Modifiers, ScrollArea, TextEdit, Ui};
 use winit::dpi::LogicalSize;
@@ -13,7 +13,9 @@ use winit::event::{KeyEvent, Modifiers as WinitModifiers};
 use winit::window::{Window, WindowAttributes};
 
 use super::display::{sentence, short_path};
-use super::environment_editor::{EnvironmentEditor, EnvironmentRequest, SettingsError};
+use super::environment_editor::{
+    EnvironmentEditor, EnvironmentRequest, SettingsError, file_and_entries, new_file_hint,
+};
 use super::shortcut_editor::ShortcutEditor;
 use super::{theme, widgets};
 
@@ -24,11 +26,15 @@ const APP_ID: &str = "io.github.cheatbox.Cheatbox.Edit";
 const TITLE_EDIT: &str = "Cheatbox – Edit";
 const TITLE_NEW: &str = "Cheatbox – New entry";
 const TITLE_ENVIRONMENT: &str = "Cheatbox – Environment";
+const TITLE_NEW_ENVIRONMENT: &str = "Cheatbox – New environment";
 /// Logical size of the window.
 const SIZE: LogicalSize<f64> = LogicalSize::new(600.0, 700.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(420.0, 360.0);
 const ENVIRONMENT: &str = "Environment";
 const ENVIRONMENT_HINT: &str = "Existing or new environment";
+const ENVIRONMENT_SETTINGS: &str = "Environment settings";
+const ENVIRONMENT_SETTINGS_HINT: &str = "Open the settings of this environment";
+const ENVIRONMENT_SETTINGS_DISABLED: &str = "Only an existing environment has settings";
 const TYPE: &str = "Type";
 const TYPE_FIXED: &str = "The type of an existing entry cannot be changed";
 const SHORTCUT: &str = "Shortcut";
@@ -52,6 +58,7 @@ const DUPLICATE_HINT: &str = "Continue with a new entry with the same values";
 const DUPLICATE_DISABLED: &str = "Only an existing entry can be duplicated";
 const DELETE: &str = "Delete";
 const DELETE_DISABLED: &str = "Only an existing entry can be deleted";
+const DELETE_ENVIRONMENT_DISABLED: &str = "Only an existing environment can be deleted";
 const CLOSE: &str = "Close";
 const CLOSE_HINT: &str = "Close the window (Esc)";
 const SAVE: &str = "Save";
@@ -73,7 +80,10 @@ const REOPEN: &str = "Close the window and open the entry again.";
 const REOPEN_ENVIRONMENT: &str = "Close the window and open the environment again.";
 
 fn new_environment_hint(file_name: &str) -> String {
-    format!("New environment, saved as {file_name}")
+    format!(
+        "{}; its detection can be set up in the environment settings after saving",
+        new_file_hint(file_name)
+    )
 }
 
 /// That `what` failed because of `error`, as sentences, with paths in the data
@@ -111,6 +121,11 @@ pub struct EntryRequest {
     pub environment: Option<usize>,
     /// Kind of a new entry.
     pub kind: EntryKind,
+    /// Indices into `environments` of the popup's context, suggested first.
+    pub context: Vec<usize>,
+    /// The window that was in the foreground when the popup opened, for the
+    /// environment settings.
+    pub foreground: Option<Foreground>,
 }
 
 /// What the application should do after a frame of the edit window.
@@ -128,6 +143,8 @@ struct EnvironmentInfo {
     path: PathBuf,
     /// Categories of all entries, in order of first appearance.
     categories: Vec<String>,
+    /// The file and the number of entries, as shown below the field.
+    file_and_entries: String,
 }
 
 /// The editable fields except the keys.
@@ -176,6 +193,12 @@ pub struct EditWindow {
     os: Os,
     data_dir: PathBuf,
     environments: Vec<EnvironmentInfo>,
+    /// The environments as loaded by the popup, for opening their settings.
+    loaded: Vec<Environment>,
+    /// Names of the environments in the order they are suggested: the popup's
+    /// context first.
+    suggested: Vec<String>,
+    foreground: Option<Foreground>,
     /// The entry being edited; `None` for a new entry.
     original: Option<EntryLocation>,
     form: Form,
@@ -213,6 +236,9 @@ impl EditWindow {
             os: Os::current(),
             data_dir: PathBuf::new(),
             environments: Vec::new(),
+            loaded: Vec::new(),
+            suggested: Vec::new(),
+            foreground: None,
             original: None,
             initial: (form.clone(), String::new()),
             form,
@@ -249,8 +275,12 @@ impl EditWindow {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.settings.is_some() {
-            TITLE_ENVIRONMENT
+        if let Some(settings) = &self.settings {
+            if settings.is_new() {
+                TITLE_NEW_ENVIRONMENT
+            } else {
+                TITLE_ENVIRONMENT
+            }
         } else if self.original.is_some() {
             TITLE_EDIT
         } else {
@@ -338,8 +368,24 @@ impl EditWindow {
                 name: environment.name.clone(),
                 path: environment.source.clone(),
                 categories: categories(environment),
+                file_and_entries: file_and_entries(environment, &self.data_dir),
             })
             .collect();
+        let context = request
+            .context
+            .iter()
+            .filter_map(|&index| request.environments.get(index));
+        let others = request
+            .environments
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !request.context.contains(index))
+            .map(|(_, environment)| environment);
+        self.suggested = context
+            .chain(others)
+            .map(|environment| environment.name.clone())
+            .collect();
+        self.foreground = request.foreground.clone();
         self.original = request.entry.and_then(|(environment, kind, index)| {
             EntryLocation::of(request.environments.get(environment)?, kind, index)
         });
@@ -386,6 +432,23 @@ impl EditWindow {
         self.keys = ShortcutEditor::new(keys);
         self.initial = (self.form.clone(), self.keys.snapshot());
         self.focus_name = true;
+        self.loaded = request.environments;
+    }
+
+    /// Request for the settings of the environment in the environment field, if
+    /// it exists.
+    fn environment_settings_request(&self) -> Option<EditRequest> {
+        let name = self.form.environment.trim().to_lowercase();
+        let index = self
+            .loaded
+            .iter()
+            .position(|environment| environment.name.to_lowercase() == name)?;
+        Some(EditRequest::Environment(Box::new(EnvironmentRequest::new(
+            &self.data_dir,
+            &self.loaded,
+            Some(index),
+            self.foreground.clone(),
+        ))))
     }
 
     fn is_dirty(&self) -> bool {
@@ -448,8 +511,13 @@ impl EditWindow {
         ui.horizontal(|ui| {
             match &self.settings {
                 Some(settings) => {
-                    if ui.add(widgets::danger_button(ui, DELETE)).clicked() {
-                        let question = settings.delete_question(&self.data_dir);
+                    let question = settings.delete_question();
+                    if ui
+                        .add_enabled(question.is_some(), widgets::danger_button(ui, DELETE))
+                        .on_disabled_hover_text(DELETE_ENVIRONMENT_DISABLED)
+                        .clicked()
+                        && let Some(question) = question
+                    {
                         self.confirm = Some(Confirm::DeleteEnvironment(question));
                     }
                 }
@@ -505,29 +573,60 @@ impl EditWindow {
         }
 
         let name = self.form.environment.trim();
-        let new_environment = (!name.is_empty() && self.environment().is_none())
-            .then(|| new_environment_hint(&file_name_for_environment(name)));
-        let names: Vec<&str> = self.environments.iter().map(|e| e.name.as_str()).collect();
+        let existing_environment = self.environment();
+        let environment_hint = match existing_environment {
+            Some(environment) => Some(environment.file_and_entries.clone()),
+            None => {
+                (!name.is_empty()).then(|| new_environment_hint(&file_name_for_environment(name)))
+            }
+        };
+        let has_settings = existing_environment.is_some();
+        let names: Vec<&str> = self.suggested.iter().map(String::as_str).collect();
         let error = error_of(&self.field_errors, Field::Environment);
-        let (changed, environments_open) = widgets::form_field(
+        let (changed, environments_open, open_settings) = widgets::form_field(
             ui,
             ENVIRONMENT,
-            new_environment.as_deref(),
+            environment_hint.as_deref(),
             error,
             |ui, label| {
-                let field = widgets::suggestion_field(
-                    ui,
-                    Id::unique("environment"),
-                    &mut self.form.environment,
-                    &names,
-                    ENVIRONMENT_HINT,
-                );
-                (field.response.labelled_by(label).changed(), field.is_open)
+                // One row: a layout directly in the vertical form would take all
+                // the remaining height. Right to left, so that the field fills the
+                // space before the button.
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let open_settings = ui
+                            .add_enabled(has_settings, Button::new(ENVIRONMENT_SETTINGS))
+                            .on_hover_text(ENVIRONMENT_SETTINGS_HINT)
+                            .on_disabled_hover_text(ENVIRONMENT_SETTINGS_DISABLED)
+                            .clicked();
+                        let field = widgets::suggestion_field(
+                            ui,
+                            Id::unique("environment"),
+                            &mut self.form.environment,
+                            &names,
+                            ENVIRONMENT_HINT,
+                        );
+                        let changed = field.response.labelled_by(label).changed();
+                        (changed, field.is_open, open_settings)
+                    })
+                    .inner
+                })
+                .inner
             },
         );
         if changed {
             self.clear_error(Field::Environment);
         }
+        if open_settings
+            && let Some(request) = self.environment_settings_request()
+            && self.open(request)
+        {
+            // The settings replace the entry from the next frame on.
+            return;
+        }
+        // The environment determines the file; the fields below describe the entry.
+        ui.add_space(theme::L);
+        ui.separator();
 
         widgets::form_field(ui, TYPE, None, None, |ui, _| {
             ui.add_enabled_ui(!existing, |ui| {
@@ -882,20 +981,63 @@ mod tests {
             entry,
             environment: Some(0),
             kind: EntryKind::Command,
+            context: Vec::new(),
+            foreground: None,
         })
     }
 
     fn environment_request() -> EditRequest {
         EditRequest::Environment(Box::new(EnvironmentRequest {
             data_dir: PathBuf::from("."),
-            environment: Environment {
+            environment: Some(Environment {
                 name: "Firefox".to_string(),
                 source: PathBuf::from("firefox.toml"),
                 ..Environment::default()
-            },
+            }),
             other_names: Vec::new(),
             foreground: None,
         }))
+    }
+
+    #[test]
+    fn suggests_the_context_first_and_opens_environment_settings() {
+        let EditRequest::Entry(mut request) = request(None) else {
+            panic!("expected an entry request");
+        };
+        request.environments.insert(
+            0,
+            Environment {
+                name: "Git".to_string(),
+                source: PathBuf::from("git.toml"),
+                ..Environment::default()
+            },
+        );
+        request.environment = None;
+        request.context = vec![1];
+        let mut window = EditWindow::new(EditRequest::Entry(request));
+        assert_eq!(window.suggested, ["Firefox", "Git"]);
+        assert_eq!(window.form.environment, "");
+        assert!(window.environment_settings_request().is_none());
+        window.form.environment = " git".to_string();
+        assert_eq!(
+            window.environments[0].file_and_entries,
+            "git.toml · 0 entries"
+        );
+        // The changed environment field is an unsaved change.
+        let request = window.environment_settings_request().unwrap();
+        assert!(!window.open(request));
+        assert!(matches!(window.confirm, Some(Confirm::DiscardAndOpen(_))));
+        window.initial.0.environment = window.form.environment.clone();
+        let request = window.environment_settings_request().unwrap();
+        assert!(window.open(request));
+        assert_eq!(window.title(), TITLE_ENVIRONMENT);
+    }
+
+    #[test]
+    fn new_environment_has_its_own_title() {
+        let request = EnvironmentRequest::new(Path::new("."), &[], None, None);
+        let window = EditWindow::new(EditRequest::Environment(Box::new(request)));
+        assert_eq!(window.title(), TITLE_NEW_ENVIRONMENT);
     }
 
     #[test]

@@ -8,17 +8,18 @@ use cheatbox::core::{
 };
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Frame, Key, Label, Layout, Modifiers, RichText, ScrollArea, Stroke, StrokeKind,
-    TextEdit, TextStyle, Ui,
+    Align, Color32, FontId, Frame, Key, Label, Layout, Modifiers, RichText, ScrollArea, Stroke,
+    StrokeKind, TextEdit, TextStyle, Ui,
 };
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes, WindowLevel};
 
 use super::display::{
-    EntryList, EntryRef, KeyToken, Segment, copy_text, entry_location, entry_name, group_entries,
-    key_tokens, load_cause, move_selection, search_entries, sentence, short_path,
-    split_placeholders,
+    EntryList, EntryRef, KeyToken, Segment, copy_text, entry_count, entry_location, entry_name,
+    environment_suggestions, environment_word, fitting_chips, group_entries, key_tokens,
+    load_cause, move_selection, search_entries, sentence, short_path, split_placeholders,
+    without_environment_word,
 };
 use super::edit_window::{EditRequest, EntryRequest};
 use super::environment_editor::EnvironmentRequest;
@@ -28,7 +29,7 @@ const TITLE: &str = "Cheatbox";
 const SEARCH_HINT: &str = "Search";
 const NO_ENTRIES: &str = "No entries. Press Ctrl+N to add one.";
 const NOTHING_SELECTED: &str = "No entry is selected.";
-const NO_ENVIRONMENT: &str = "No environment is selected.";
+const OTHER_ENVIRONMENTS: &str = "Other environments";
 const COPY_FAILED: &str = "The entry could not be copied";
 const EDIT_WINDOW_FAILED: &str = "The edit window could not be opened";
 const REQUESTS_FAILED: &str = "Cheatbox cannot receive requests, for example from the command line";
@@ -42,9 +43,24 @@ const LOCATION_WIDTH: f32 = 150.0;
 const PAGE_ROWS: isize = 10;
 /// Maximum height of the error area.
 const ERROR_AREA_HEIGHT: f32 = 72.0;
+/// Width kept free for the search field and the version when chips are shown.
+const MIN_SEARCH_WIDTH: f32 = 260.0;
 
 fn no_matches(search: &str) -> String {
     format!("No matches for ‘{}’.", search.trim())
+}
+
+fn no_environment_matches(text: &str) -> String {
+    if text.is_empty() {
+        "All environments are in the context.".to_string()
+    } else {
+        format!("No other environment matches ‘{text}’.")
+    }
+}
+
+/// Label of the chip that stands for `count` chips that do not fit.
+fn more_chips(count: usize) -> String {
+    format!("+{count}")
 }
 
 fn config_message(error: &LoadError) -> String {
@@ -83,6 +99,63 @@ fn failure_message(what: &str, cause: &str) -> String {
     sentence(&format!("{what}: {cause}"))
 }
 
+/// What the keys shown in the status line depend on.
+#[derive(Debug, Clone, Copy)]
+struct KeyState {
+    /// Environments are suggested for a word starting with `@`.
+    suggesting: bool,
+    /// The list shows entries, so there is one to copy or edit.
+    has_entries: bool,
+    /// `Backspace` removes the last chip.
+    removes_chip: bool,
+}
+
+/// The keys that apply in `state`, each with its action.
+fn key_hints(state: KeyState) -> Vec<(&'static str, &'static str)> {
+    if state.suggesting {
+        return vec![
+            ("↑/↓", "Choose"),
+            ("Enter/Tab", "Add environment"),
+            ("Esc", "Close list"),
+        ];
+    }
+    let mut hints = Vec::new();
+    if state.has_entries {
+        hints.extend([("Enter", "Copy"), ("Ctrl+E", "Edit")]);
+    }
+    hints.extend([
+        ("Ctrl+N", "New"),
+        ("Ctrl+Shift+E", "Environment"),
+        ("@", "Add environment"),
+    ]);
+    if state.removes_chip {
+        hints.push(("Backspace", "Remove chip"));
+    }
+    hints.push(("Esc", "Close"));
+    hints
+}
+
+/// The status line: each key in `key_color` followed by its action in
+/// `action_color`, with a wide gap between the hints.
+fn status_job(
+    hints: &[(&str, &str)],
+    font: &FontId,
+    key_color: Color32,
+    action_color: Color32,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for (index, (key, action)) in hints.iter().enumerate() {
+        let gap = if index > 0 { theme::XL } else { 0.0 };
+        job.append(key, gap, TextFormat::simple(font.clone(), key_color));
+        job.append(
+            &format!(" {action}"),
+            0.0,
+            TextFormat::simple(font.clone(), action_color),
+        );
+    }
+    job
+}
+
 /// What the application should do after a frame of the popup.
 pub enum PopupAction {
     None,
@@ -98,8 +171,18 @@ pub struct Popup {
     environments: Vec<Environment>,
     /// Entries without search term, grouped; restricted to the context, if any.
     list: EntryList,
+    /// Entries of all environments, for the search.
+    all: Vec<EntryRef>,
     /// Entries shown: `list.entries` without search term, else the ranked matches.
     shown: Vec<EntryRef>,
+    /// Index into `shown` of the first match outside the context, if any.
+    others: Option<usize>,
+    /// Indices into `environments` offered while a word starting with `@` is typed.
+    suggestions: Vec<usize>,
+    /// Index into `suggestions`.
+    suggestion: usize,
+    /// `Esc` closed the suggestions; they open again when the search changes.
+    suggestions_closed: bool,
     /// Errors of the configuration and the platform (hotkey, request server).
     fixed_errors: Vec<String>,
     /// Errors of the last load of the data files.
@@ -109,8 +192,9 @@ pub struct Popup {
     search: String,
     query: Query,
     searcher: Searcher,
-    /// Index into `environments` of the environment the list is restricted to.
-    context: Option<usize>,
+    /// Indices into `environments` of the environments of the context, in data
+    /// order; shown as chips.
+    context: Vec<usize>,
     /// The window that was in the foreground when the popup opened.
     foreground: Option<Foreground>,
     /// Index into `shown`.
@@ -131,14 +215,19 @@ impl Popup {
             os: Os::current(),
             environments: Vec::new(),
             list: EntryList::default(),
+            all: Vec::new(),
             shown: Vec::new(),
+            others: None,
+            suggestions: Vec::new(),
+            suggestion: 0,
+            suggestions_closed: false,
             fixed_errors: Vec::new(),
             load_errors: Vec::new(),
             action_error: None,
             search: String::new(),
             query: Query::new(""),
             searcher: Searcher::default(),
-            context: None,
+            context: Vec::new(),
             foreground: None,
             selected: 0,
             focus_search: true,
@@ -169,12 +258,13 @@ impl Popup {
     }
 
     /// Prepares the popup after it was shown: reloads the data files, clears the
-    /// search and restricts the list to the environment that `context` selects.
+    /// search and sets the context to the environments that `context` selects.
     pub fn activate(&mut self, context: Option<&Foreground>) {
         self.load();
         self.reset();
-        self.context =
-            context.and_then(|foreground| context_of(&self.environments, self.os, foreground));
+        self.context = context
+            .map(|foreground| context_of(&self.environments, self.os, foreground))
+            .unwrap_or_default();
         self.foreground = context.cloned();
         self.refresh();
     }
@@ -184,7 +274,8 @@ impl Popup {
     pub fn reset(&mut self) {
         self.search.clear();
         self.query = Query::new("");
-        self.context = None;
+        self.suggestions_closed = false;
+        self.context.clear();
         self.action_error = None;
         self.refresh();
         self.selected = 0;
@@ -213,26 +304,86 @@ impl Popup {
                 self.load_errors = vec![data_dir_message(&error)];
             }
         }
-        self.context = None;
+        self.all = group_entries(&self.environments, self.os, &[]).entries;
+        self.context.clear();
         self.refresh();
     }
 
-    /// Rebuilds the shown entries from data, context and search; keeps the
-    /// selection within the list.
+    /// Rebuilds the shown entries and suggestions from data, context and search;
+    /// keeps the selections within their lists.
     fn refresh(&mut self) {
-        self.list = group_entries(&self.environments, self.os, self.context);
-        self.shown = if self.query.is_empty() {
-            self.list.entries.clone()
+        self.list = group_entries(&self.environments, self.os, &self.context);
+        (self.shown, self.others) = if self.query.is_empty() {
+            (self.list.entries.clone(), None)
         } else {
-            search_entries(
+            let result = search_entries(
                 &self.environments,
-                &self.list.entries,
+                &self.all,
+                &self.context,
                 &self.query,
                 &mut self.searcher,
                 self.os,
-            )
+            );
+            (result.entries, result.others)
         };
         self.selected = move_selection(self.selected, 0, self.shown.len());
+        self.suggestions = match self.environment_word() {
+            Some(text) => environment_suggestions(&self.environments, &self.context, text),
+            None => Vec::new(),
+        };
+        self.suggestion = move_selection(self.suggestion, 0, self.suggestions.len());
+    }
+
+    /// The text after `@` while an environment is being chosen and the
+    /// suggestions are open.
+    fn environment_word(&self) -> Option<&str> {
+        environment_word(&self.search).filter(|_| !self.suggestions_closed)
+    }
+
+    /// Takes the search text after it changed: updates the query and reopens the
+    /// suggestions.
+    fn search_changed(&mut self) {
+        self.suggestions_closed = false;
+        self.update_query();
+        self.selected = 0;
+        self.suggestion = 0;
+        self.refresh();
+        self.scroll_to_selected = true;
+    }
+
+    fn update_query(&mut self) {
+        self.query = Query::new(&self.searched_text());
+    }
+
+    /// The text searched for: the search text without the word that chooses an
+    /// environment while its suggestions are open.
+    fn searched_text(&self) -> String {
+        if self.environment_word().is_some() {
+            without_environment_word(&self.search)
+        } else {
+            self.search.clone()
+        }
+    }
+
+    /// Adds the selected suggestion to the context and removes the word that
+    /// chose it.
+    fn accept_suggestion(&mut self) {
+        let Some(&environment) = self.suggestions.get(self.suggestion) else {
+            return;
+        };
+        self.context.push(environment);
+        self.context.sort_unstable();
+        self.search = without_environment_word(&self.search);
+        self.search_changed();
+        self.focus_search = true;
+    }
+
+    /// The only environment of the context, if it has exactly one.
+    fn single_context(&self) -> Option<usize> {
+        match self.context[..] {
+            [environment] => Some(environment),
+            _ => None,
+        }
     }
 
     /// The selected entry: environment index, kind and index in its list.
@@ -250,50 +401,49 @@ impl Popup {
     /// Request to edit the selected entry.
     fn edit_request(&self) -> Option<EditRequest> {
         let entry = self.selected_entry()?;
-        Some(EditRequest::Entry(EntryRequest {
-            data_dir: self.data_dir.clone(),
-            environments: self.environments.clone(),
-            entry: Some(entry),
-            environment: Some(entry.0),
-            kind: entry.1,
-        }))
+        Some(EditRequest::Entry(self.entry_request(
+            Some(entry),
+            Some(entry.0),
+            entry.1,
+        )))
     }
 
-    /// Request to edit the settings of the environment of the context chip, else
-    /// that of the selected entry.
-    fn environment_request(&self) -> Option<EditRequest> {
-        let index = self
-            .context
-            .or(self.selected_entry().map(|(environment, _, _)| environment))?;
-        let environment = self.environments.get(index)?;
-        Some(EditRequest::Environment(Box::new(EnvironmentRequest {
+    fn entry_request(
+        &self,
+        entry: Option<(usize, EntryKind, usize)>,
+        environment: Option<usize>,
+        kind: EntryKind,
+    ) -> EntryRequest {
+        EntryRequest {
             data_dir: self.data_dir.clone(),
-            environment: environment.clone(),
-            other_names: self
-                .environments
-                .iter()
-                .enumerate()
-                .filter(|&(other, _)| other != index)
-                .map(|(_, other)| other.name.clone())
-                .collect(),
+            environments: self.environments.clone(),
+            entry,
+            environment,
+            kind,
+            context: self.context.clone(),
             foreground: self.foreground.clone(),
-        })))
+        }
     }
 
-    /// Request for a new entry in the current context: the environment of the
-    /// context chip, else that of the selected entry; the kind of the selected
-    /// entry, else a shortcut.
+    /// Request to edit the settings of the only environment of the context, or
+    /// to create a new environment if the context has none or several. The
+    /// selected entry never determines the environment.
+    fn environment_request(&self) -> EditRequest {
+        EditRequest::Environment(Box::new(EnvironmentRequest::new(
+            &self.data_dir,
+            &self.environments,
+            self.single_context(),
+            self.foreground.clone(),
+        )))
+    }
+
+    /// Request for a new entry: in the only environment of the context, else
+    /// without environment; of the kind of the selected entry, else a shortcut.
     fn new_entry_request(&self) -> EditRequest {
-        let selected = self.selected_entry();
-        EditRequest::Entry(EntryRequest {
-            data_dir: self.data_dir.clone(),
-            environments: self.environments.clone(),
-            entry: None,
-            environment: self
-                .context
-                .or(selected.map(|(environment, _, _)| environment)),
-            kind: selected.map_or(EntryKind::Shortcut, |(_, kind, _)| kind),
-        })
+        let kind = self
+            .selected_entry()
+            .map_or(EntryKind::Shortcut, |(_, kind, _)| kind);
+        EditRequest::Entry(self.entry_request(None, self.single_context(), kind))
     }
 
     /// Copies the selected entry to the clipboard.
@@ -345,17 +495,30 @@ impl Popup {
     /// Builds one frame.
     pub fn ui(&mut self, ui: &mut Ui) -> PopupAction {
         // Keys with a popup-wide meaning are consumed before the search field sees them.
-        let remove_context = self.context.is_some() && self.search.is_empty();
-        let (escape, enter, backspace, delta) = ui.input_mut(|input| {
+        let remove_chip = !self.context.is_empty() && self.search.is_empty();
+        let suggesting = self.environment_word().is_some();
+        let (escape, enter, tab, backspace, delta) = ui.input_mut(|input| {
             let mut count = |key| input.count_and_consume_key(Modifiers::NONE, key) as isize;
             let escape = count(Key::Escape) > 0;
             let enter = count(Key::Enter) > 0;
-            let backspace = remove_context && count(Key::Backspace) > 0;
+            let tab = suggesting && count(Key::Tab) > 0;
+            let backspace = remove_chip && count(Key::Backspace) > 0;
             let delta = count(Key::ArrowDown) - count(Key::ArrowUp)
                 + PAGE_ROWS * (count(Key::PageDown) - count(Key::PageUp));
-            (escape, enter, backspace, delta)
+            (escape, enter, tab, backspace, delta)
         });
-        if escape {
+        if suggesting {
+            if escape {
+                self.suggestions_closed = true;
+                self.update_query();
+                self.refresh();
+            } else if enter || tab {
+                self.accept_suggestion();
+            } else if delta != 0 {
+                self.suggestion = move_selection(self.suggestion, delta, self.suggestions.len());
+                self.scroll_to_selected = true;
+            }
+        } else if escape {
             return PopupAction::Hide;
         }
         // `Ctrl+Shift+E` first: `Ctrl+E` would match it as well, since egui ignores
@@ -368,10 +531,7 @@ impl Popup {
             )
         });
         if settings {
-            match self.environment_request() {
-                Some(request) => return PopupAction::Edit(Box::new(request)),
-                None => self.action_error = Some(NO_ENVIRONMENT.to_string()),
-            }
+            return PopupAction::Edit(Box::new(self.environment_request()));
         }
         if new {
             return PopupAction::Edit(Box::new(self.new_entry_request()));
@@ -382,17 +542,17 @@ impl Popup {
                 None => self.action_error = Some(NOTHING_SELECTED.to_string()),
             }
         }
-        if enter {
+        if enter && !suggesting {
             match self.copy_selected() {
                 Ok(()) => return PopupAction::Hide,
                 Err(error) => self.action_error = Some(error),
             }
         }
         if backspace {
-            self.context = None;
+            self.context.pop();
             self.refresh();
         }
-        if delta != 0 {
+        if delta != 0 && !suggesting {
             self.selected = move_selection(self.selected, delta, self.shown.len());
             self.scroll_to_selected = true;
         }
@@ -405,28 +565,45 @@ impl Popup {
             .frame(panel_frame)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if let Some(context) = self.context {
-                        widgets::chip(ui, &self.environments[context].name);
-                    }
+                    self.chips(ui);
                     // Right to left, so that the search field fills the space before the version.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(cheatbox::VERSION).small().weak());
+                        // While suggestions are open, `Tab` takes one instead of
+                        // moving the focus.
+                        let suggesting = self.environment_word().is_some();
                         let response = ui.add(
                             TextEdit::singleline(&mut self.search)
                                 .hint_text(SEARCH_HINT)
+                                .lock_focus(suggesting)
                                 .desired_width(f32::INFINITY),
                         );
                         if response.changed() {
-                            self.query = Query::new(&self.search);
-                            self.selected = 0;
-                            self.refresh();
-                            self.scroll_to_selected = true;
+                            self.search_changed();
                         }
                         if std::mem::take(&mut self.focus_search) {
                             response.request_focus();
                         }
                     });
                 });
+            });
+
+        // The status line goes first, so that it is the lowest panel.
+        let hints = key_hints(KeyState {
+            suggesting: self.environment_word().is_some(),
+            has_entries: !self.shown.is_empty(),
+            removes_chip: !self.context.is_empty() && self.search.is_empty(),
+        });
+        egui::Panel::bottom("status")
+            .frame(panel_frame)
+            .show(ui, |ui| {
+                let job = status_job(
+                    &hints,
+                    &TextStyle::Small.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                    ui.visuals().weak_text_color(),
+                );
+                ui.add(Label::new(job).truncate());
             });
 
         let errors: Vec<&String> = self
@@ -453,11 +630,21 @@ impl Popup {
         egui::CentralPanel::default_margins()
             .frame(panel_frame)
             .show(ui, |ui| {
+                if let Some(text) = self.environment_word() {
+                    if self.suggestions.is_empty() {
+                        widgets::empty_state(ui, &no_environment_matches(text));
+                        return;
+                    }
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.suggestion_list(ui));
+                    return;
+                }
                 if self.shown.is_empty() {
                     let text = if self.query.is_empty() {
                         NO_ENTRIES.to_string()
                     } else {
-                        no_matches(&self.search)
+                        no_matches(&self.searched_text())
                     };
                     widgets::empty_state(ui, &text);
                     return;
@@ -510,11 +697,76 @@ impl Popup {
         }
     }
 
-    /// The ranked search results, each with its environment and category.
+    /// The ranked search results, each with its environment and category; those
+    /// outside the context under their own heading.
     fn result_list(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = theme::XS;
         for index in 0..self.shown.len() {
+            if self.others == Some(index) {
+                if index > 0 {
+                    ui.add_space(theme::L);
+                }
+                widgets::group_heading(ui, OTHER_ENVIRONMENTS);
+            }
             self.row(ui, index, true);
+        }
+    }
+
+    /// The environments of the context as chips, as many as fit before the
+    /// search field; the others are combined into one chip whose tooltip names
+    /// them.
+    fn chips(&self, ui: &mut Ui) {
+        if self.context.is_empty() {
+            return;
+        }
+        let names: Vec<&str> = self
+            .context
+            .iter()
+            .map(|&index| self.environments[index].name.as_str())
+            .collect();
+        let spacing = ui.spacing().item_spacing.x;
+        let width = |text: &str| widgets::chip_width(ui, text) + spacing;
+        let widths: Vec<f32> = names.iter().map(|name| width(name)).collect();
+        let budget = ui.available_width() - MIN_SEARCH_WIDTH;
+        let fitting = fitting_chips(&widths, |hidden| width(&more_chips(hidden)), budget);
+        for name in &names[..fitting] {
+            widgets::chip(ui, name);
+        }
+        if fitting < names.len() {
+            widgets::chip(ui, &more_chips(names.len() - fitting))
+                .on_hover_text(names[fitting..].join(", "));
+        }
+    }
+
+    /// The environments offered for the word starting with `@`.
+    fn suggestion_list(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = theme::XS;
+        for index in 0..self.suggestions.len() {
+            let selected = index == self.suggestion;
+            let environment = &self.environments[self.suggestions[index]];
+            let response = widgets::list_row(ui, selected, |ui| {
+                ui.horizontal(|ui| {
+                    let height = ui.spacing().interact_size.y;
+                    column(ui, NAME_WIDTH, height, |ui| {
+                        ui.add(Label::new(environment.name.as_str()).truncate());
+                    });
+                    let details = match &environment.description {
+                        Some(description) => {
+                            format!("{} · {description}", entry_count(environment))
+                        }
+                        None => entry_count(environment),
+                    };
+                    ui.add(Label::new(RichText::new(details).small().weak()).truncate());
+                });
+            });
+            if response.clicked() {
+                self.suggestion = index;
+                self.accept_suggestion();
+                return;
+            }
+            if selected && self.scroll_to_selected {
+                response.scroll_to_me(None);
+            }
         }
     }
 
@@ -659,6 +911,161 @@ fn centre(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn popup_with_terminal_data() -> (tempfile::TempDir, Popup) {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "git.toml",
+                "name = \"Git\"\n[detect]\nwindows = [\"term\"]\nkde = [\"term\"]\n\
+                 [[commands]]\nname = \"Status\"\ncommand = \"git status\"\n",
+            ),
+            (
+                "kitty.toml",
+                "name = \"Kitty\"\n[detect]\nwindows = [\"term\"]\nkde = [\"term\"]\n\
+                 [[shortcuts]]\nname = \"New tab\"\nkeys = \"Ctrl + T\"\n",
+            ),
+            (
+                "yazi.toml",
+                "name = \"yazi\"\n[detect]\ntitle = [\"Yazi: *\"]\n\
+                 [[shortcuts]]\nname = \"Quit\"\nkeys = \"Q\"\n",
+            ),
+        ];
+        for (name, content) in files {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        let config = Config {
+            data_dir: dir.path().to_path_buf(),
+            hotkey: String::new(),
+            hide_on_focus_loss: true,
+        };
+        let mut popup = Popup::new(&config, None);
+        popup.activate(Some(&Foreground {
+            application: "term".to_string(),
+            title: "~/src".to_string(),
+        }));
+        (dir, popup)
+    }
+
+    fn requested_environment(request: EditRequest) -> Option<String> {
+        match request {
+            EditRequest::Entry(request) => request
+                .environment
+                .map(|index| request.environments[index].name.clone()),
+            EditRequest::Environment(request) => request.environment.map(|e| e.name),
+        }
+    }
+
+    #[test]
+    fn several_chips_never_choose_an_environment() {
+        let (_dir, mut popup) = popup_with_terminal_data();
+        assert_eq!(popup.context, [0, 1]);
+        assert_eq!(popup.shown.len(), 2);
+        // The selected entry belongs to Git, but does not decide.
+        assert_eq!(requested_environment(popup.new_entry_request()), None);
+        assert_eq!(requested_environment(popup.environment_request()), None);
+
+        popup.context.pop();
+        assert_eq!(
+            requested_environment(popup.new_entry_request()).as_deref(),
+            Some("Git")
+        );
+        assert_eq!(
+            requested_environment(popup.environment_request()).as_deref(),
+            Some("Git")
+        );
+    }
+
+    #[test]
+    fn search_finds_entries_outside_the_context() {
+        let (_dir, mut popup) = popup_with_terminal_data();
+        popup.search = "quit".to_string();
+        popup.search_changed();
+        assert_eq!(popup.others, Some(0));
+        assert_eq!(popup.shown.len(), 1);
+    }
+
+    #[test]
+    fn at_word_adds_a_chip_in_data_order() {
+        let (_dir, mut popup) = popup_with_terminal_data();
+        popup.context = vec![1];
+        popup.search = "new @g".to_string();
+        popup.search_changed();
+        assert_eq!(popup.suggestions, [0]);
+        assert_eq!(popup.searched_text(), "new ");
+        popup.accept_suggestion();
+        assert_eq!(popup.context, [0, 1]);
+        assert_eq!(popup.search, "new ");
+        assert!(popup.suggestions.is_empty());
+    }
+
+    #[test]
+    fn closed_suggestions_search_the_word() {
+        let (_dir, mut popup) = popup_with_terminal_data();
+        popup.search = "@ya".to_string();
+        popup.search_changed();
+        assert_eq!(popup.suggestions, [2]);
+        assert!(popup.query.is_empty());
+        popup.suggestions_closed = true;
+        popup.update_query();
+        popup.refresh();
+        assert!(popup.suggestions.is_empty());
+        assert_eq!(popup.searched_text(), "@ya");
+        assert!(!popup.query.is_empty());
+    }
+
+    #[test]
+    fn status_line_shows_the_keys_of_the_situation() {
+        let state = KeyState {
+            suggesting: false,
+            has_entries: true,
+            removes_chip: false,
+        };
+        assert_eq!(
+            key_hints(state),
+            [
+                ("Enter", "Copy"),
+                ("Ctrl+E", "Edit"),
+                ("Ctrl+N", "New"),
+                ("Ctrl+Shift+E", "Environment"),
+                ("@", "Add environment"),
+                ("Esc", "Close")
+            ]
+        );
+        let empty = key_hints(KeyState {
+            has_entries: false,
+            removes_chip: true,
+            ..state
+        });
+        assert!(!empty.contains(&("Enter", "Copy")));
+        assert!(empty.contains(&("Backspace", "Remove chip")));
+        let suggesting = key_hints(KeyState {
+            suggesting: true,
+            ..state
+        });
+        assert_eq!(
+            suggesting,
+            [
+                ("↑/↓", "Choose"),
+                ("Enter/Tab", "Add environment"),
+                ("Esc", "Close list")
+            ]
+        );
+    }
+
+    #[test]
+    fn status_line_sets_hints_apart() {
+        let job = status_job(
+            &[("Enter", "Copy"), ("Esc", "Close")],
+            &FontId::default(),
+            Color32::WHITE,
+            Color32::GRAY,
+        );
+        assert_eq!(job.text, "Enter CopyEsc Close");
+        let gaps: Vec<f32> = job.sections.iter().map(|s| s.leading_space).collect();
+        assert_eq!(gaps, [0.0, 0.0, theme::XL, 0.0]);
+        assert_eq!(job.sections[2].format.color, Color32::WHITE);
+    }
 
     #[test]
     fn centres_on_monitor() {

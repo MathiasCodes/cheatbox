@@ -18,6 +18,6 @@ pub use model::{Command, Detect, Environment, Foreground, Os, Shortcut, context_
 pub use search::{Field, Query, Searcher, command_fields, rank, shortcut_fields};
 pub use write::{
     EntryKind, EntryLocation, EntryValues, EnvironmentLocation, EnvironmentValues, Target,
-    WriteError, create_environment, delete_entry, delete_environment, insert_entry, save_entry,
-    update_entry, update_environment,
+    WriteError, create_environment, create_environment_from_settings, delete_entry,
+    delete_environment, insert_entry, save_entry, update_entry, update_environment,
 };

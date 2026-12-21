@@ -4,9 +4,9 @@
 //! other applications together with it.
 
 use egui::{
-    Button, Color32, CompletionPopup, Context, CornerRadius, Frame, Id, Key, Label, Layout, Modal,
-    Modifiers, Response, RichText, Sense, Shape, Stroke, Suggestion, TextEdit, Ui,
-    epaint::RectShape,
+    Button, Color32, CompletionPopup, Context, CornerRadius, Frame, Id, Key, Label, Layout, Margin,
+    Modal, Modifiers, Response, RichText, Sense, Shape, Stroke, Suggestion, TextEdit, TextStyle,
+    Ui, epaint::RectShape,
 };
 
 use super::theme;
@@ -127,15 +127,31 @@ pub fn empty_state(ui: &mut Ui, text: &str) {
 }
 
 /// A pill for an active filter or context.
-pub fn chip(ui: &mut Ui, text: &str) {
+pub fn chip(ui: &mut Ui, text: &str) -> Response {
     let palette = theme::palette(ui);
     Frame::new()
         .fill(palette.accent)
         .corner_radius(theme::RADIUS_PILL)
-        .inner_margin(theme::margin(theme::M, theme::XS))
+        .inner_margin(chip_margin())
         .show(ui, |ui| {
             ui.label(RichText::new(text).color(palette.on_accent));
-        });
+        })
+        .response
+}
+
+/// The width of a [`chip`] with `text`, for deciding how many chips fit.
+pub fn chip_width(ui: &Ui, text: &str) -> f32 {
+    let font = TextStyle::Body.resolve(ui.style());
+    let text_width = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER)
+        .size()
+        .x;
+    text_width + chip_margin().sum().x
+}
+
+fn chip_margin() -> Margin {
+    theme::margin(theme::M, theme::XS)
 }
 
 /// One key of a keyboard shortcut; keeps its colours in a selected row.
