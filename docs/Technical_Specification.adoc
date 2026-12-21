@@ -768,7 +768,8 @@ Default features are off; only `freedesktop` and `coinit_apartmentthreaded` are 
 * A release starts when a tag `v<version>` is pushed (`.github/workflows/release.yml`, `rust-release.yml`).
   The workflow requires the tag to match the version in `Cargo.toml` and `Cargo.lock`, the tagged commit to be on the default branch and no release to exist yet.
   It tests and builds both targets from the tagged commit, checks that `cheatbox --version` prints `cheatbox <version>` and that the Windows executable does not import the VC++ runtime (`build.rs` links it statically with `static_vcruntime`), creates a draft release and publishes it once everything succeeded.
-  The release has `cheatbox-<version>-<target>.zip|.tar.gz` with the executable, `README.md` and `LICENSE`, plus `SHA256SUMS`; the Linux archive also has the desktop entries from `resources/linux` and the icon below `share/`, which `install-tool --app` installs.
+  The release has `cheatbox-<version>-<target>.zip|.tar.gz` with the executable, `README.md` and `LICENSE`, plus `SHA256SUMS`; the Linux archive also has the desktop entries from `resources/linux` and the icon below `share/`.
+  `kind: app` adds an `install-tool.json` to both archives, so `install-tool` installs Cheatbox with the app layout, including those `share/` files, without `--app`.
   These MSVC executables are meant for installation: Microsoft Defender has reported the unsigned GNU build as malware (`Trojan:Win32/Cloxer`), presumably a false positive.
 * `resources/cheatbox.svg` is the source of the icon; `tools/render-icon.sh` renders it into `resources/cheatbox.ico` (bitmaps up to 64 px, which the windows use, and a 256 px PNG) and runs in the container with the packages `librsvg2-bin` and `icoutils`.
 * The KDE integration is tested manually on Arch Linux with KDE Plasma 6.

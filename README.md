@@ -83,10 +83,13 @@ Install and update it with `install-tool` from [release-tools](https://github.co
 The repository is private, so `install-tool` needs a token: `GH_TOKEN`, `GITHUB_TOKEN` or the one Git Credential Manager stores for `github.com`.
 
 ```sh
-./install-tool.sh --app MathiasCodes/cheatbox-rust             # latest release
-./install-tool.sh --app --restart MathiasCodes/cheatbox-rust   # update and restart a running Cheatbox
-./install-tool.sh --app --from-file target/docker-windows/release/cheatbox.exe   # local build
+./install-tool.sh MathiasCodes/cheatbox-rust             # latest release
+./install-tool.sh --restart MathiasCodes/cheatbox-rust   # update and restart a running Cheatbox
+./install-tool.sh --from-file target/docker-windows/release/cheatbox.exe   # local build
 ```
+
+The release declares Cheatbox as an app, so `install-tool` uses the app layout without `--app`; updates and local builds keep the layout of the existing installation.
+Only a local build installed where Cheatbox is not installed yet needs `--app`.
 
 On Windows this installs `%LOCALAPPDATA%\Programs\cheatbox\cheatbox.exe` and a Start-menu shortcut; on Linux `~/.local/bin/cheatbox` and the `share/` files in `~/.local/share`.
 A running Cheatbox is renamed out of the way, so it can stay open during an update.

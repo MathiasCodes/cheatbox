@@ -3,8 +3,9 @@ name: Release
 # Started by pushing a tag v<version> on the default branch. The shared
 # workflow of MathiasCodes/release-tools validates the version, builds and
 # tests Windows x64 and Linux x64 from the tagged commit, and publishes both
-# archives with SHA256SUMS as one GitHub release. The Linux archive carries
-# the desktop entries and the icon, which install-tool --app installs.
+# archives with SHA256SUMS as one GitHub release. kind: app makes
+# install-tool use the app layout; the Linux archive carries the desktop
+# entries and the icon, which it installs.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
@@ -23,6 +24,7 @@ jobs:
     with:
       binary: cheatbox
       display-name: Cheatbox
+      kind: app
       extra-files: |
         linux: resources/linux/*.desktop => share/applications/
         linux: resources/cheatbox.svg => share/icons/hicolor/scalable/apps/io.github.cheatbox.Cheatbox.svg
