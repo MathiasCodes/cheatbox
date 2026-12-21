@@ -338,6 +338,35 @@ pub fn update_environment(
     write_document(&location.path, &doc, line_ending)
 }
 
+/// Deletes the data file of an environment by passing it to `remove`, such as a
+/// move to the trash; fails if the environment, its settings or any of its
+/// entries, has changed on disk since `loaded` was loaded.
+pub fn delete_environment(
+    loaded: &Environment,
+    remove: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), WriteError> {
+    let path = &loaded.source;
+    let content = fs::read_to_string(path).map_err(|source| match source.kind() {
+        io::ErrorKind::NotFound => changed(path),
+        _ => WriteError::Io {
+            path: path.clone(),
+            source,
+        },
+    })?;
+    let mut current: Environment = toml::from_str(&content).map_err(|error| WriteError::Parse {
+        path: path.clone(),
+        message: error.message().to_string(),
+    })?;
+    current.source = path.clone();
+    if current != *loaded {
+        return Err(changed(path));
+    }
+    remove(path).map_err(|source| WriteError::Io {
+        path: path.clone(),
+        source,
+    })
+}
+
 /// Line ending of a file; new content follows the existing one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineEnding {
@@ -1013,6 +1042,69 @@ keywords = ["settings"]
         values.name = " ".to_string();
         let error = update_environment(&location, &values).unwrap_err();
         assert!(matches!(error, WriteError::Invalid(_)), "{error}");
+    }
+
+    #[test]
+    fn delete_environment_removes_its_file() {
+        let dir = data_dir(&[
+            ("firefox.toml", FIREFOX),
+            ("kitty.toml", "name = \"Kitty\"\n"),
+        ]);
+        let loaded = environment(&dir, "Firefox");
+        let mut removed = None;
+        delete_environment(&loaded, |path| {
+            removed = Some(path.to_path_buf());
+            fs::remove_file(path)
+        })
+        .unwrap();
+        assert_eq!(removed, Some(dir.path().join("firefox.toml")));
+        assert!(!dir.path().join("firefox.toml").exists());
+        assert!(dir.path().join("kitty.toml").exists());
+    }
+
+    #[test]
+    fn delete_environment_ignores_comments_and_formatting() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let loaded = environment(&dir, "Firefox");
+        let reformatted = FIREFOX.replace("# Add-ons\n", "").replace("\n\n\n", "\n\n");
+        fs::write(dir.path().join("firefox.toml"), reformatted).unwrap();
+        delete_environment(&loaded, |path| fs::remove_file(path)).unwrap();
+        assert!(!dir.path().join("firefox.toml").exists());
+    }
+
+    #[test]
+    fn delete_environment_detects_changed_settings_and_entries() {
+        let added = format!("{FIREFOX}\n[[commands]]\nname = \"New\"\ncommand = \"ls\"\n");
+        for changed in [
+            FIREFOX.replace("Web browser", "Browser"),
+            FIREFOX.replace("Reopen tab", "Reopen closed tab"),
+            added,
+        ] {
+            let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+            let loaded = environment(&dir, "Firefox");
+            fs::write(dir.path().join("firefox.toml"), &changed).unwrap();
+            let error = delete_environment(&loaded, |_| panic!("must not remove")).unwrap_err();
+            assert!(matches!(error, WriteError::ChangedOnDisk { .. }), "{error}");
+            assert_eq!(read(&dir, "firefox.toml"), changed);
+        }
+    }
+
+    #[test]
+    fn delete_environment_reports_a_failed_removal() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let loaded = environment(&dir, "Firefox");
+        let error = delete_environment(&loaded, |_| Err(io::Error::other("no trash"))).unwrap_err();
+        assert!(matches!(error, WriteError::Io { .. }), "{error}");
+        assert!(dir.path().join("firefox.toml").exists());
+    }
+
+    #[test]
+    fn delete_environment_reports_a_missing_file_as_changed() {
+        let dir = data_dir(&[("firefox.toml", FIREFOX)]);
+        let loaded = environment(&dir, "Firefox");
+        fs::remove_file(dir.path().join("firefox.toml")).unwrap();
+        let error = delete_environment(&loaded, |_| panic!("must not remove")).unwrap_err();
+        assert!(matches!(error, WriteError::ChangedOnDisk { .. }), "{error}");
     }
 
     #[test]

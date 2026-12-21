@@ -1,5 +1,5 @@
 //! The edit window: creates, edits, duplicates and deletes one entry, or edits
-//! the settings of an environment.
+//! the settings of an environment or deletes it.
 
 use std::path::{Path, PathBuf};
 
@@ -68,6 +68,7 @@ const COPY_SUFFIX: &str = "(copy)";
 const SAVE_FAILED: &str = "The entry could not be saved";
 const DELETE_FAILED: &str = "The entry could not be deleted";
 const SETTINGS_SAVE_FAILED: &str = "The settings could not be saved";
+const ENVIRONMENT_DELETE_FAILED: &str = "The environment could not be deleted";
 const REOPEN: &str = "Close the window and open the entry again.";
 const REOPEN_ENVIRONMENT: &str = "Close the window and open the environment again.";
 
@@ -163,6 +164,8 @@ enum SaveError {
 /// A pending confirmation.
 enum Confirm {
     Delete,
+    /// Deleting the environment whose settings are shown, with its question.
+    DeleteEnvironment(String),
     DiscardAndClose,
     DiscardAndOpen(Box<EditRequest>),
     DiscardAndQuit,
@@ -443,8 +446,14 @@ impl EditWindow {
             widgets::error_message(ui, error);
         }
         ui.horizontal(|ui| {
-            if self.settings.is_none() {
-                self.entry_buttons(ui);
+            match &self.settings {
+                Some(settings) => {
+                    if ui.add(widgets::danger_button(ui, DELETE)).clicked() {
+                        let question = settings.delete_question(&self.data_dir);
+                        self.confirm = Some(Confirm::DeleteEnvironment(question));
+                    }
+                }
+                None => self.entry_buttons(ui),
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let close = ui.button(CLOSE).on_hover_text(CLOSE_HINT);
@@ -630,6 +639,7 @@ impl EditWindow {
     fn confirm_ui(&mut self, ui: &mut Ui) -> Option<EditAction> {
         let (question, button) = match self.confirm.as_ref()? {
             Confirm::Delete => (DELETE_QUESTION, DELETE),
+            Confirm::DeleteEnvironment(question) => (question.as_str(), DELETE),
             Confirm::DiscardAndClose => (DISCARD_QUESTION, DISCARD),
             Confirm::DiscardAndOpen(request) => match **request {
                 EditRequest::Entry(_) => (DISCARD_AND_OPEN_QUESTION, DISCARD),
@@ -645,6 +655,7 @@ impl EditWindow {
             }
             true => match self.confirm.take()? {
                 Confirm::Delete => Some(self.delete()),
+                Confirm::DeleteEnvironment(_) => Some(self.delete_environment()),
                 Confirm::DiscardAndClose => Some(EditAction::Close),
                 Confirm::DiscardAndOpen(request) => {
                     self.load(*request);
@@ -761,6 +772,26 @@ impl EditWindow {
                     &error,
                     &self.data_dir,
                     REOPEN,
+                ));
+                EditAction::None
+            }
+        }
+    }
+
+    /// Deletes the environment whose settings are shown; closes the window on
+    /// success.
+    fn delete_environment(&mut self) -> EditAction {
+        let Some(settings) = &self.settings else {
+            return EditAction::None;
+        };
+        match settings.delete() {
+            Ok(()) => EditAction::Close,
+            Err(error) => {
+                self.error = Some(write_error_message(
+                    ENVIRONMENT_DELETE_FAILED,
+                    &error,
+                    &self.data_dir,
+                    REOPEN_ENVIRONMENT,
                 ));
                 EditAction::None
             }

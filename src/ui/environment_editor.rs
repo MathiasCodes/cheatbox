@@ -1,16 +1,18 @@
 //! The settings of an environment in the edit window: name, description,
 //! operating system and the lists of the `detect` section.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cheatbox::core::{
     Detect, Environment, EnvironmentLocation, EnvironmentValues, Foreground, Os, WriteError,
-    update_environment,
+    delete_environment, update_environment,
 };
 use egui::{Align, Button, Id, Layout, TextEdit, Ui, vec2};
 
+use super::display::short_path;
 use super::edit_window::{ALL, DESCRIPTION, LINUX, NAME, OPERATING_SYSTEM, REQUIRED, WINDOWS};
 use super::{theme, widgets};
+use crate::platform;
 
 const NAME_TAKEN: &str = "Another environment has this name";
 const OS_HINT: &str =
@@ -28,9 +30,24 @@ const NO_FOREGROUND: &str = "No window was in the foreground when the popup open
 const ALREADY_ADDED: &str = "The value of the window in the foreground is already in the list";
 const REMOVE_SYMBOL: &str = "×";
 const REMOVE: &str = "Remove";
+#[cfg(windows)]
+const TRASH: &str = "recycle bin";
+#[cfg(not(windows))]
+const TRASH: &str = "trash";
 
 fn add_current_hint(value: &str) -> String {
     format!("Add “{value}” from the window that was in the foreground")
+}
+
+/// The question that confirms deleting environment `name` with `entries`
+/// entries, stored in `file`.
+fn delete_question(name: &str, entries: usize, file: &str) -> String {
+    let entries = match entries {
+        0 => String::new(),
+        1 => " and its entry".to_string(),
+        count => format!(" and its {count} entries"),
+    };
+    format!("Delete the environment ‘{name}’{entries}? The file {file} is moved to the {TRASH}.")
 }
 
 /// What to open in the edit window's environment settings.
@@ -114,7 +131,8 @@ struct Form {
 /// State of the environment settings.
 pub struct EnvironmentEditor {
     os: Os,
-    location: EnvironmentLocation,
+    /// The environment as loaded, for the checks before saving or deleting.
+    environment: Environment,
     other_names: Vec<String>,
     foreground: Option<Foreground>,
     form: Form,
@@ -126,17 +144,16 @@ pub struct EnvironmentEditor {
 
 impl EnvironmentEditor {
     pub fn new(request: EnvironmentRequest) -> Self {
-        let location = EnvironmentLocation::of(&request.environment);
-        let original = &location.original;
+        let environment = request.environment;
         let form = Form {
-            name: original.name.clone(),
-            description: original.description.clone().unwrap_or_default(),
-            os: original.os,
-            detect: original.detect.clone(),
+            name: environment.name.clone(),
+            description: environment.description.clone().unwrap_or_default(),
+            os: environment.os,
+            detect: environment.detect.clone(),
         };
         EnvironmentEditor {
             os: Os::current(),
-            location,
+            environment,
             other_names: request.other_names,
             foreground: request.foreground,
             initial: form.clone(),
@@ -294,7 +311,25 @@ impl EnvironmentEditor {
             os: self.form.os,
             detect: self.form.detect.clone(),
         };
-        update_environment(&self.location, &values).map_err(SettingsError::Write)
+        let location = EnvironmentLocation::of(&self.environment);
+        update_environment(&location, &values).map_err(SettingsError::Write)
+    }
+
+    /// The question that confirms deleting the environment, naming its entries
+    /// and its file.
+    pub fn delete_question(&self, data_dir: &Path) -> String {
+        let environment = &self.environment;
+        delete_question(
+            &environment.name,
+            environment.shortcuts.len() + environment.commands.len(),
+            &short_path(&environment.source, data_dir),
+        )
+    }
+
+    /// Moves the data file of the environment to the trash, unless the
+    /// environment has changed on disk since it was loaded.
+    pub fn delete(&self) -> Result<(), WriteError> {
+        delete_environment(&self.environment, platform::move_to_trash)
     }
 }
 
@@ -358,6 +393,23 @@ mod tests {
         editor.os = Os::Linux;
         assert_eq!(editor.current(List::Kde).as_deref(), Some("kitty.exe"));
         assert_eq!(editor.current(List::Windows), None);
+    }
+
+    #[test]
+    fn delete_question_names_entries_and_file() {
+        assert_eq!(
+            delete_question("Yazi", 0, "yazi.toml"),
+            format!("Delete the environment ‘Yazi’? The file yazi.toml is moved to the {TRASH}.")
+        );
+        assert!(delete_question("Yazi", 1, "yazi.toml").contains("‘Yazi’ and its entry?"));
+        assert!(delete_question("Yazi", 42, "yazi.toml").contains("‘Yazi’ and its 42 entries?"));
+        let mut request = request(None);
+        request.environment.source = PathBuf::from("/data/yazi.toml");
+        let editor = EnvironmentEditor::new(request);
+        assert_eq!(
+            editor.delete_question(Path::new("/data")),
+            delete_question("yazi", 0, "yazi.toml")
+        );
     }
 
     #[test]

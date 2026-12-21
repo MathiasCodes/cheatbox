@@ -1,5 +1,5 @@
 //! Platform integration: single instance, forwarded requests, global hotkey,
-//! showing and hiding the popup.
+//! showing and hiding the popup, the trash.
 //!
 //! Windows has its own implementation (`ShowWindow` and `SetForegroundWindow`,
 //! hotkey, named mutex and pipe). Linux uses a D-Bus service and, on KDE Plasma,
@@ -18,6 +18,9 @@ use self::windows as imp;
 use generic as imp;
 #[cfg(target_os = "linux")]
 use linux as imp;
+
+use std::io;
+use std::path::Path;
 
 use cheatbox::core::Foreground;
 
@@ -102,6 +105,12 @@ pub enum Instance {
     /// Another instance is running; forward the request to it.
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     Secondary,
+}
+
+/// Moves a file to the trash: the recycle bin on Windows, the freedesktop.org
+/// trash on Linux.
+pub fn move_to_trash(path: &Path) -> io::Result<()> {
+    trash::delete(path).map_err(|error| io::Error::other(error.to_string()))
 }
 
 #[cfg(test)]
