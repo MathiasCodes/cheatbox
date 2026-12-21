@@ -78,8 +78,9 @@ Cheatbox runs as a resident process, so the popup appears without start-up delay
   For example, the environments of the terminal, of shell commands and of Git can all declare the terminal application.
 * Each environment of the context is shown as a chip in front of the search field, in the order of the data files.
   If the chips do not fit, the last ones are combined into one chip such as "+2", whose tooltip names them.
-* A search word that starts with `@` selects an environment instead of searching.
-  The popup suggests the environments outside the context whose names contain the typed text; `↑` and `↓` move through the suggestions, `Enter` or `Tab` adds the chosen environment as a chip and removes the word, `Esc` closes the suggestions.
+* Typing a word that starts with `@` at the end of the search field chooses an environment.
+  Instead of the entries, the popup suggests the environments outside the context whose names contain the typed text; `↑` and `↓` move through the suggestions, `Enter` or `Tab` adds the chosen environment as a chip and removes the word, `Esc` closes the suggestions.
+  While the suggestions are open, the word is not searched for; after `Esc` or a following space it is searched for like any other word.
 * `Backspace` in an empty search field removes the last chip.
 * The version of Cheatbox is shown in a muted style after the search field.
 
@@ -118,6 +119,14 @@ The selected entry never determines the environment, so an environment cannot be
 |`Esc`
 |Close the popup.
 |===
+
+*Status line*:
+
+* A status line at the bottom of the popup shows the keys that apply at the moment, each followed by its action, for example "Enter Copy", "Ctrl+E Edit", "Ctrl+N New", "Ctrl+Shift+E Environment", "@ Add environment" and "Esc Close".
+  The keys are set off from the muted actions, and the hints are separated by a wide gap; see the link:ui-styleguide.md[UI style guide].
+* `Enter` and `Ctrl+E` are shown only while the list shows entries, `Backspace` only while it removes a chip.
+* While environments are suggested for a word starting with `@`, it shows "↑/↓ Choose", "Enter/Tab Add environment" and "Esc Close list".
+* Errors are shown in the message area above it.
 
 *Display*:
 

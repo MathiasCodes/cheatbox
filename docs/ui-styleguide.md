@@ -262,6 +262,7 @@ A window that appears on a global hotkey to do one thing quickly, such as Cheatb
 - Borderless, always on top, without a task bar entry, with a fixed size.
 - A one-pixel outline in `border` and an inner margin of `M`.
 - It has no title bar, so it shows the version right-aligned in the top row, `Small` in `text_muted`.
+- Optionally a [status line](#status-line) at the bottom that shows the keys that apply at the moment.
 - Centred on the active screen, or where the platform requires; on KDE under the mouse pointer.
 - Closes on `Esc`, after its action and when it loses the focus.
 - The application keeps running in the background, so that the popup appears without start-up delay.
@@ -355,7 +356,7 @@ A window uses exactly one of two editing models, never a mix.
 | Scope | Place | Example |
 |---|---|---|
 | Field | Directly below the field, see [widgets](#widgets) | "Required" below an empty name |
-| Window | Main window: the status line. Secondary window: above the button bar. Launcher popup: a message area at the bottom. | A write error in Cheatbox's edit window |
+| Window | Main window: the status line. Secondary window: above the button bar. Launcher popup: a message area at the bottom, above the status line if there is one. | A write error in Cheatbox's edit window |
 | Blocking | A message or confirmation dialog | A file changed on disk while the Serilog Editor saved it |
 | Element | At the element itself, never by colour alone | A file in a list that could not be loaded |
 
@@ -373,9 +374,10 @@ A window uses exactly one of two editing models, never a mix.
 
 ### Status line
 
-- A main window may have a status line; launcher popups and secondary windows have none.
-- It shows the latest message in one line of `Body` text, preceded by the date and time in the format of the user interface language.
-- A message too long for the line is truncated with "…", and its tooltip shows the full text.
+- A main window and a launcher popup may have a status line; secondary windows have none.
+- In a main window it shows the latest message in one line of `Body` text, preceded by the date and time in the format of the user interface language.
+- In a launcher popup it shows the keys that apply at the moment in `Small`: each key in `text`, followed by its action in `text_muted`, with a gap of `XL` between the hints, for example "Enter Copy    Ctrl+E Edit    Esc Close"; errors stay in the message area above it.
+- A text too long for the line is truncated with "…", and its tooltip shows the full text.
 
 ### Empty states
 
